@@ -9,6 +9,7 @@
 <link rel="icon" href="data:,">
 <link rel="preload" href="/fonts/shippori-mincho-600-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* 同じ中身が index.html と 404.html にある。直す時は両方を直す。 */
 /* 名前の字だけ Shippori 明朝（SIL Open Font License。fonts/OFL.txt）。ほかは端末の字。 */
 @font-face{font-family:"Shippori Mincho";font-weight:600;font-display:swap;
   src:url("/fonts/shippori-mincho-600-latin.woff2") format("woff2")}
@@ -22,6 +23,8 @@ main{min-height:100vh;min-height:100svh;box-sizing:border-box;display:flex;flex-
 h1{font-family:"Shippori Mincho",serif;font-weight:600;font-size:clamp(2.5rem,12vw,3.75rem);line-height:1.1;color:var(--green);margin:0}
 .what{margin:.6rem 0 0;font-size:.9375rem;line-height:1.7;color:var(--sub)}
 .now{margin:2.25rem 0 0;font-size:1.0625rem;line-height:1.7;font-weight:600}
+/* 広い画面では、3行のかたまりごと画面のまん中に置く（字は左ぞろえのまま）。 */
+@media (min-width:30rem){main{width:fit-content}}
 </style>
 </head>
 <body>
