@@ -1,0 +1,29 @@
+使ってよい範囲（BookTown）
+
+Copyright (c) 2026 mitsuakisudo2-dot
+
+このリポジトリは、見てもらうために公開しています。公開しても、下に書いた範囲のほかに、使ってよいという許可は出していません。権利者が権利を持つ部分について、すべての権利を留保します。
+
+- 権利者が権利を持つ部分（下の物を除く）について、法律で認められる場合と、GitHub の利用規約が認める範囲（たとえば、GitHub の上で見ること、フォークを作ること）のほかは、書面の許可なく、複製・改変・配布・公開・販売したり、ほかのサービスに組み込んだりすることを禁止します。
+- このリポジトリの中身は、何の保証もなく、そのままの形で公開しています。法律で認められる範囲で、権利者は、これを見たり使ったりして起きた損害について責任を負いません。
+- 次の物はこの文の対象ではなく、それぞれの決まりに従います。
+  - public/fonts/ の中のフォント（同じ場所の OFL.txt）
+  - 外から取り込んだ部品（パッケージ）とデータ
+- 「BookTown」の名前とロゴを使う許可は出していません。
+- 日本語の文と英語の文が食い違う時は、日本語の文を正とします。
+
+---
+
+Usage terms (BookTown)
+
+Copyright (c) 2026 mitsuakisudo2-dot
+
+This repository is public so that people can read it. Making it public grants no license to use it beyond what is described below. All rights are reserved to the extent the rights holder holds rights.
+
+- To the extent the rights holder holds rights (other than in the items listed below), except as permitted by law or by the GitHub Terms of Service (for example, viewing and forking on GitHub), you may not copy, modify, distribute, publish, sell, or incorporate them into another service without written permission.
+- The contents of this repository are provided "as is", without warranty of any kind. To the extent permitted by law, the rights holder is not liable for any damage arising from viewing or using them.
+- The following are not covered by this notice and keep their own terms:
+  - Fonts in public/fonts/ (see the OFL.txt there)
+  - Third-party packages and data
+- No permission is given to use the name "BookTown" or its logo.
+- If the Japanese text and the English text differ, the Japanese text prevails.
