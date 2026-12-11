@@ -17,6 +17,8 @@ const codes = new Map<string, { userId: string; challenge: string }>();
 const sessions = new Map<string, { userId: string; refresh: string }>();
 
 let nextLogin: "invited" | "stranger" = "invited";
+// true の間は、Supabase が落ちているふりをする（ログインと表の返事を 500 にする）
+let down = false;
 let invitedUser: User;
 
 function reset() {
@@ -25,6 +27,7 @@ function reset() {
   codes.clear();
   sessions.clear();
   nextLogin = "invited";
+  down = false;
   invitedUser = { id: randomUUID(), email: "reader@example.com", invited: true };
   users.set(invitedUser.id, invitedUser);
   // ほかの人がすでに使っている ID
@@ -130,6 +133,11 @@ const server = createServer(async (req, res) => {
       nextLogin = url.searchParams.get("as") === "stranger" ? "stranger" : "invited";
       return send(res, 200, { ok: true });
     }
+    if (path === "/__mock/down") {
+      down = url.searchParams.get("on") === "1";
+      return send(res, 200, { ok: true });
+    }
+    if (down) return send(res, 500, { code: 500, msg: "down", message: "down" });
     if (path === "/__mock/state") {
       return send(res, 200, { profiles: [...profiles.values()], sessions: sessions.size });
     }

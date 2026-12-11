@@ -76,6 +76,35 @@ describe.skipIf(!ready)("API に直に来た時", () => {
     expect(res.json.error_code).toBe("signup_disabled");
   });
 
+  it("場面5 名前もメールも無い「おためし」のアカウントも作れない", async () => {
+    const res = await call("/auth/v1/signup", { method: "POST", body: JSON.stringify({}) });
+    expect(res.status).toBe(422);
+    expect(["signup_disabled", "anonymous_provider_disabled"]).toContain(res.json.error_code);
+  });
+
+  it("場面3 同じ ID で「あれば上書き」を送っても、ほかの人の行は書き換わらない", async () => {
+    const res = await call("/rest/v1/profiles?on_conflict=handle", {
+      method: "POST",
+      token: b.token,
+      headers: { prefer: "resolution=merge-duplicates,return=representation" },
+      body: JSON.stringify({ nickname: "乗っ取り", handle: `a_${a.id.slice(0, 8)}` }),
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const mine = await call(`/rest/v1/profiles?select=nickname`, { token: a.token });
+    expect(mine.json).toEqual([{ nickname: "しおり" }]);
+  });
+
+  it("場面4 GraphQL からも、ほかの人の名前の行は読めない", async () => {
+    const query = JSON.stringify({ query: "{ profilesCollection { edges { node { handle } } } }" });
+    const asB = await call("/graphql/v1", { method: "POST", token: b.token, body: query });
+    type Gql = { data?: { profilesCollection?: { edges: { node: { handle: string } }[] } } };
+    const edgesOf = (r: { json: unknown }) => (r.json as Gql).data?.profilesCollection?.edges ?? null;
+    expect(edgesOf(asB)).toEqual([]);
+    // 本人には自分の1行だけが見える（GraphQL の入口が動いている事も、これで分かる）
+    const asA = await call("/graphql/v1", { method: "POST", token: a.token, body: query });
+    expect(edgesOf(asA)).toEqual([{ node: { handle: `a_${a.id.slice(0, 8)}` } }]);
+  });
+
   it("場面3 ほかの人の名前は書き換えられない", async () => {
     const res = await call(`/rest/v1/profiles?user_id=eq.${a.id}`, {
       method: "PATCH",

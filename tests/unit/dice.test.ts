@@ -37,11 +37,14 @@ describe("サイコロの言葉", () => {
 });
 
 describe("ID の候補", () => {
-  it("読みがあれば、まずその読み、次に数字を足した形", () => {
-    const list = handleCandidates("tsukiyo_shiori", sequence([0.5]));
+  it("読みがあれば、まずその読み。そのあとは、ほかの組み合わせで、数字は付けない", () => {
+    const list = handleCandidates("tsukiyo_shiori", sequence([0.1, 0.7, 0.3, 0.2, 0.9, 0.5, 0.6, 0.4]));
     expect(list[0]).toBe("tsukiyo_shiori");
-    expect(list[1]).toMatch(/^tsukiyo_shiori\d{2}$/);
-    for (const h of list) expect(handleProblem(h)).toBeNull();
+    expect(new Set(list).size).toBe(list.length);
+    for (const h of list) {
+      expect(handleProblem(h)).toBeNull();
+      expect(isDiceReading(h)).toBe(true);
+    }
   });
 
   it("サイコロの言葉でない読みは使わない（人が打った字を ID の候補にしない）", () => {

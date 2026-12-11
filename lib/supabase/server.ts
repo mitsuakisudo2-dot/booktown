@@ -1,6 +1,6 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { isAuthApiError, isAuthSessionMissingError, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { cookieOptions } from "./cookie-options";
 
@@ -38,11 +38,17 @@ export async function createClient(): Promise<SupabaseClient> {
   });
 }
 
-/** 入っている人。印は Supabase に聞いて確かめる（手元で読むだけにしない） */
+/**
+ * 入っている人。印は Supabase に聞いて確かめる（手元で読むだけにしない）。
+ * 印が無い・断られた時だけ「入っていない」とし、通信の失敗などは失敗として投げる
+ * （打っている途中の字を消して入口へ戻さないため）。
+ */
 export async function currentUser(supabase: SupabaseClient): Promise<User | null> {
   const { data, error } = await supabase.auth.getUser();
-  if (error) return null;
-  return data.user;
+  if (!error) return data.user;
+  if (isAuthSessionMissingError(error)) return null;
+  if (isAuthApiError(error) && (error.status === 401 || error.status === 403)) return null;
+  throw new Error("ログインの確かめに失敗しました");
 }
 
 export type Profile = { nickname: string; handle: string };

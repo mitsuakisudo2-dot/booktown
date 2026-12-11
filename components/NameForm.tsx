@@ -18,6 +18,8 @@ import {
 // 字の種類や長さはすぐに、運営に見える言葉か・ID が使われているかは少し待ってサーバーに聞いて知らせる。
 
 const CHECK_DELAY_MS = 350;
+// ID が短すぎる事は、打っている途中によくあるので、手が止まってから知らせる
+const SHORT_DELAY_MS = 900;
 
 type Checked = { nickname: string; handle: string; problems: Problems };
 
@@ -49,6 +51,7 @@ export default function NameForm({
   const [rolled, setRolled] = useState<Rolled | null>(null);
   const [failure, setFailure] = useState(false);
   const [rollingHandle, setRollingHandle] = useState(false);
+  const [settledHandle, setSettledHandle] = useState(initial?.handle ?? "");
   const [saving, startSaving] = useTransition();
   const composing = useRef(false);
   const router = useRouter();
@@ -65,22 +68,29 @@ export default function NameForm({
   const shownNickname: Problem | null = nicknameEmpty
     ? null
     : (localNickname ?? (fresh?.nickname === "nickname_empty" ? null : (fresh?.nickname ?? null)));
-  // 短すぎるのは、打っている途中によくあるので、手が止まってから出す
   const shownHandle: Problem | null = handleEmpty
     ? null
-    : localHandle && localHandle !== "handle_short"
+    : localHandle && (localHandle !== "handle_short" || settledHandle === handle)
       ? localHandle
-      : (fresh?.handle ?? null);
+      : localHandle === "handle_short"
+        ? null
+        : (fresh?.handle ?? null);
 
   const blocked = nicknameEmpty || handleEmpty || localNickname !== null || localHandle !== null;
   const canSubmit = !blocked && shownNickname === null && shownHandle === null && !saving && !rollingHandle;
 
   useEffect(() => {
+    const timer = setTimeout(() => setSettledHandle(handle), SHORT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [handle]);
+
+  useEffect(() => {
     if (cleaned === "" && handle === "") return;
     let stale = false;
     const timer = setTimeout(async () => {
-      const result = await checkName(cleaned, handle);
-      if (stale) return;
+      // 確かめに失敗しても、打った字はそのまま。保存の時にもう一度確かめる
+      const result = await checkName(cleaned, handle).catch(() => null);
+      if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/");
         return;
@@ -105,7 +115,7 @@ export default function NameForm({
     setFailure(false);
     try {
       const reading = rolled && rolled.nickname === nickname ? rolled.reading : null;
-      const result = await rollHandle(reading);
+      const result = await rollHandle(reading).catch(() => ({ error: "failed" as const }));
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/");
         else setFailure(true);
@@ -122,7 +132,15 @@ export default function NameForm({
     if (!canSubmit) return;
     setFailure(false);
     startSaving(async () => {
-      const result = await saveName(cleaned, handle);
+      let result: Awaited<ReturnType<typeof saveName>> | undefined;
+      try {
+        result = await saveName(cleaned, handle);
+      } catch (e) {
+        // 「わたし」へ移る合図は、そのまま Next に渡す
+        if (e && typeof e === "object" && "digest" in e && String(e.digest).startsWith("NEXT_REDIRECT")) throw e;
+        setFailure(true);
+        return;
+      }
       if (!result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/");
@@ -135,7 +153,8 @@ export default function NameForm({
 
   let reason: string | null = null;
   if (!canSubmit && !saving && !rollingHandle) {
-    reason = nicknameEmpty || handleEmpty ? "呼び名と ID を入れると押せます" : "赤い字の所を直すと押せます";
+    if (nicknameEmpty || handleEmpty) reason = "呼び名と ID を入れると押せます";
+    else if (shownNickname || shownHandle) reason = "上の知らせのとおりに直すと押せます";
   }
 
   return (
@@ -193,6 +212,7 @@ export default function NameForm({
               composing.current = false;
               setHandle(normalizeHandle(e.currentTarget.value));
             }}
+            inputMode="url"
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"
@@ -213,7 +233,7 @@ export default function NameForm({
         </button>
       </div>
       <p id="handle-message" className={shownHandle ? "hint error" : "hint"} aria-live="polite">
-        {shownHandle ? MESSAGES[shownHandle] : "英字・数字・_"}
+        {shownHandle ? MESSAGES[shownHandle] : "英字・数字・_ で3〜20字"}
       </p>
 
       <div className="submit">

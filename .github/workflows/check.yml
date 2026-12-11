@@ -37,7 +37,7 @@ jobs:
         run: pnpm build
       - name: 画面を動かす道具を入れる
         run: pnpm exec playwright install --with-deps chromium
-      - name: 画面を通しで触る確かめ（場面1・2・4・5・6・8 を含む）
+      - name: 画面を通しで触る確かめ（見せかけの Supabase で。場面1・2・4・6・8 と、招いていない人に出す画面）
         run: pnpm test:e2e
       - name: 幅 320 と 390 の絵を残す
         if: always()
@@ -82,5 +82,5 @@ jobs:
           '
       - name: 表の決まりの確かめ（場面1・2・3・4・8）
         run: pnpm test:db
-      - name: API に直に来た時の確かめ（場面1・3・4・5）
+      - name: API に直に来た時の確かめ（手元の Supabase で。場面1・3・4・5）
         run: pnpm test:api

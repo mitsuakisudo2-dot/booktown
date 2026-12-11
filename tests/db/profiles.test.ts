@@ -161,6 +161,26 @@ describe("場面2 入れた字が仕掛けとして動かない", () => {
     }));
 });
 
+describe("場面2 見えない字の外し方は、画面の側と置き場の側で全部の字について同じ", () => {
+  it("1字ずつ全部の字を試し、外される字の集まりが同じ", { timeout: 120_000 }, () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const removedInDb = await db.as(a, async () => {
+        const { rows } = await db.query<{ cps: number[] }>(
+          `select coalesce(array_agg(i order by i), '{}') as cps from generate_series(1, 1114111) i
+           where (i < 55296 or i > 57343) and private.clean_nickname('a' || chr(i) || 'a') = 'aa'`,
+        );
+        return rows[0].cps;
+      });
+      const removedInApp: number[] = [];
+      for (let i = 1; i <= 0x10ffff; i++) {
+        if (i >= 0xd800 && i <= 0xdfff) continue;
+        if (cleanNickname(`a${String.fromCodePoint(i)}a`) === "aa") removedInApp.push(i);
+      }
+      expect(removedInDb).toEqual(removedInApp);
+    }));
+});
+
 describe("場面3 自分の名前は、自分だけが変えられる", () => {
   it("ほかの人の名前は書き換えられない", () =>
     db.tx(async () => {
@@ -262,7 +282,18 @@ describe("場面4 ログインの情報は、ほかの人に見えない", () =>
 
 describe("場面8 運営になりすませない", () => {
   const cyrillicO = cp(0x43e);
+  const cherokeeB = cp(0x13f4);
+  const greekCaps = cp(0x392, 0x39f, 0x39f, 0x39a, 0x3a4, 0x39f) + "W" + cp(0x39d);
   const official = [
+    "Book★Town",
+    `Book${cp(0x1f4da)}Town`,
+    "BookーTown",
+    "運★営",
+    "公♪式",
+    "BOOKタウン",
+    "ぶっくタウン",
+    `${cherokeeB}ookTown`,
+    greekCaps,
     "BookTown読書会",
     "ブックタウン",
     "ぶっくたうん",
@@ -319,6 +350,10 @@ describe("場面8 運営になりすませない", () => {
     "unei_san",
     "x_unei",
     "koushiki",
+    "kosiki",
+    "unnei",
+    "un_ei",
+    "u_nei",
   ];
   const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei"];
 
@@ -407,10 +442,20 @@ describe("許しの形", () => {
     }
   });
 
+  it("public のどの表にも RLS が付き、入っていない人への許しが無い（この先の表も）", async () => {
+    const { rows } = await db.query<{ name: string }>(
+      `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
+         and (not c.relrowsecurity and c.relkind in ('r', 'p')
+              or has_table_privilege('anon', c.oid, 'select, insert, update, delete, truncate, references, trigger'))`,
+    );
+    expect(rows).toEqual([]);
+  });
+
   it("中で使う関数は、入っていない人には呼べない", async () => {
     const { rows } = await db.query<{ name: string }>(
       `select p.oid::regprocedure::text as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where (n.nspname = 'private' or (n.nspname = 'public' and p.proname = 'check_name'))
+       where n.nspname in ('private', 'public')
          and has_function_privilege('anon', p.oid, 'execute')`,
     );
     expect(rows).toEqual([]);

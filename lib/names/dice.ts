@@ -66,21 +66,15 @@ export function isDiceReading(reading: string): boolean {
 }
 
 /**
- * ID の候補を順に並べる。読みがあれば、まずその読み、次に数字を足した形。
- * そのあとは、ほかの組み合わせ。使われているかは呼ぶ側が確かめる。
+ * ID の候補を順に並べる。読みがあれば、まずその読み。そのあとは、ほかの組み合わせ。
+ * 数字は付けない（ID のサイコロは英字の言葉を作る）。使われているかは呼ぶ側が確かめる。
  */
 export function handleCandidates(reading: string | null, random: () => number, count = 8): string[] {
   const out: string[] = [];
-  if (reading && isDiceReading(reading)) {
-    out.push(reading);
-    for (let i = 0; i < 3; i++) {
-      const withNumber = `${reading}${10 + pickIndex(90, random)}`;
-      if (withNumber.length <= 20) out.push(withNumber);
-    }
-  }
+  if (reading && isDiceReading(reading)) out.push(reading);
   for (let tries = 0; out.length < count && tries < count * 10; tries++) {
     const r = rollNickname(random).reading;
     if (!out.includes(r)) out.push(r);
   }
-  return out.slice(0, count);
+  return out;
 }

@@ -19,14 +19,17 @@ as $$
     normalize(
       regexp_replace(
         coalesce(t, ''),
-        '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200C\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F]',
+        '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u0600-\u0605\u061C\u06DD\u070F\u0890-\u0891\u08E2\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200C\u200E-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0000-\U000E007F]',
         '', 'g'),
       NFC),
     '^[\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+|[\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+$',
     '', 'g')
 $$;
 
--- 見分けにくい字をそろえる（運営の言葉に似せた名前を見つけるためだけに使う）
+-- 運営の言葉に似せた名前を見つけるためだけに、字をそろえる（保存する字は変えない）。
+-- 全角を半角に、よその字で英字に見える物を英字に、大文字を小文字に、カタカナをひらがなにし、
+-- 英小文字・数字・ひらがな・漢字のほかは外す（記号や長音を挟んでも同じに見えるように）。
+-- 最後に、数字や形の似た字（0→o、1→i など）をそろえる。
 create function private.canon(t text)
 returns text
 language sql
@@ -37,40 +40,38 @@ as $$
     regexp_replace(
       regexp_replace(
         translate(
-          lower(normalize(coalesce(t, ''), NFKC)),
-          'аеорсухкіјѕԁмтвпοαντιρκυ0134578l|!',
-          'aeopcyxkijsdmtbnoavtipkuoieastbiii'),
+          regexp_replace(
+            translate(
+              lower(translate(normalize(coalesce(t, ''), NFKC), 'АВЕКМНОРСТУХІЈЅавекмнорстухіјѕԁԛԝпΑΒΕΖΗΙΚΜΝΟΡΤΥΧαβεηικνορτυχωᎠᎡᎢᎣᎥᎩᎪᎫᎬᎳᎷᎻᏀᏂᏃᏚᏟᏦᏞᏢᏙᏴᏔ|!$@€', 'abekmhopctyxijsabekmhopctyxijsdqwnabezhikmnoptyxabenikvoptuxwdrtoiyajewmhghzscklpvbwiisae')),
+              'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ', 'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ'),
+            '[^a-z0-9ぁ-ゖ一-鿿㐀-䶿𠀀-𱍏]', '', 'g'),
+          '0134578l', 'oieastbi'),
         'rn', 'm', 'g'),
       'vv', 'w', 'g'),
     'badminton', '')
 $$;
 
--- 運営に見える呼び名か（全角を半角にそろえ、区切りの字を外してから、含むかを見る。
--- ! と | は i に見えるので外さない）
+-- 運営に見える呼び名か（officiai は official をそろえた形）
 create function private.nickname_looks_official(t text)
 returns boolean
 language sql
 immutable
 set search_path = ''
 as $$
-  select private.canon(
-           regexp_replace(
-             normalize(coalesce(t, ''), NFKC),
-             '[\u0020\u0022-\u002F\u003A-\u0040\u005B-\u0060\u007B\u007D\u007E\u00A0-\u00BF\u2000-\u206F\u3000-\u303F\u30FB]',
-             '', 'g'))
-         ~ '(booktown|ぶっくたうん|ブックタウン|運営|公式|スタッフ|オフィシャル|admin|officiai|staff)'
+  select private.canon(t)
+    ~ '(book|ぶっく)(town|たうん)|運営|公式|うんえい|admin|officiai|おふぃしゃる|staff|すたっふ'
 $$;
 
--- 運営に見える ID か（officiai は official をそろえた形）
+-- 運営に見える ID か。下線を外してから含むかを見る。
+-- unei（運営）だけは短く、ほかの言葉にまぎれるので、頭か下線の後にある時だけ断る。
 create function private.handle_looks_official(h text)
 returns boolean
 language sql
 immutable
 set search_path = ''
 as $$
-  select private.canon(replace(coalesce(h, ''), '_', ''))
-           ~ '(booktown|admin|officiai|staff|support|moderator|koushiki|kousiki)'
-      or private.canon(coalesce(h, '')) ~ '(^|_)unei'
+  select private.canon(h) ~ '(booktown|admin|officiai|staff|support|moderator|koushiki|kousiki|kosiki|unnei|^unei)'
+      or translate(coalesce(h, ''), '0134578l', 'oieastbi') ~ '(^|_)unei'
 $$;
 
 -- 呼び名の問題（無ければ null）。t は整えた後の呼び名。

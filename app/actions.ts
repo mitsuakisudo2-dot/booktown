@@ -50,7 +50,9 @@ type CheckResult = Problems | { error: "signed_out" | "failed" };
 /** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む） */
 export async function checkName(nickname: unknown, handle: unknown): Promise<CheckResult> {
   const supabase = await createClient();
-  if (!(await currentUser(supabase))) return { error: "signed_out" };
+  const user = await currentUser(supabase).catch(() => undefined);
+  if (user === undefined) return { error: "failed" };
+  if (!user) return { error: "signed_out" };
   const { data, error } = await supabase.rpc("check_name", {
     nickname: text(nickname),
     handle: text(handle),
@@ -66,7 +68,9 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
 /** サイコロの ID。呼び名をサイコロで作った直後なら、その読みを先に試す。空いている物だけを返す */
 export async function rollHandle(reading: unknown): Promise<{ handle: string } | { error: "signed_out" | "failed" }> {
   const supabase = await createClient();
-  if (!(await currentUser(supabase))) return { error: "signed_out" };
+  const user = await currentUser(supabase).catch(() => undefined);
+  if (user === undefined) return { error: "failed" };
+  if (!user) return { error: "signed_out" };
   const random = () => randomInt(0, 1_000_000) / 1_000_000;
   const candidates = handleCandidates(typeof reading === "string" ? reading : null, random);
   for (const handle of candidates) {
@@ -82,11 +86,13 @@ type SaveResult = { problems: Problems } | { error: "signed_out" | "failed" };
 /** 名前を保存する。初めてなら作り、あれば直す。うまくいけば「わたし」へ */
 export async function saveName(nickname: unknown, handle: unknown): Promise<SaveResult> {
   const supabase = await createClient();
-  const user = await currentUser(supabase);
+  const user = await currentUser(supabase).catch(() => undefined);
+  if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
 
   const values = { nickname: text(nickname), handle: text(handle) };
-  const existing = await myProfile(supabase, user);
+  const existing = await myProfile(supabase, user).catch(() => undefined);
+  if (existing === undefined) return { error: "failed" };
   const { error } = existing
     ? await supabase.from("profiles").update(values).eq("user_id", user.id)
     : await supabase.from("profiles").insert(values);

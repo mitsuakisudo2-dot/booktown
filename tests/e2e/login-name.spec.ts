@@ -118,7 +118,7 @@ test("場面1 使われている ID は、その場で知らせ、保存でき�
   await page.getByLabel("ID", { exact: true }).fill("taken_id");
   await expect(page.getByText("この ID は使われています")).toBeVisible();
   await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
-  await expect(page.getByText("赤い字の所を直すと押せます")).toBeVisible();
+  await expect(page.getByText("上の知らせのとおりに直すと押せます")).toBeVisible();
   await expect(page.getByLabel("ID", { exact: true })).toHaveAttribute("aria-invalid", "true");
 });
 
@@ -190,7 +190,9 @@ test("場面4 ログインの印は、画面の JavaScript から読めない", 
 });
 
 test("どの画面にも守りの返事（CSP など）が付く", async ({ page }) => {
-  for (const path of ["/", "/?e=invite"]) {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  for (const path of ["/?e=invite", "/me", "/me/edit", "/name", "/no-such-page"]) {
     const res = await page.goto(path);
     const headers = res!.headers();
     expect(headers["content-security-policy"]).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
@@ -198,6 +200,11 @@ test("どの画面にも守りの返事（CSP など）が付く", async ({ page
     expect(headers["x-content-type-options"]).toBe("nosniff");
     expect(headers["referrer-policy"]).toBe("same-origin");
   }
+  // 見つからないページは、ブラウザが「404 が返った」とコンソールに書くので、それだけは外す
+  const problems = (page as Page & { problems: string[] }).problems;
+  const rest = problems.filter((p) => !p.includes("status of 404"));
+  problems.length = 0;
+  problems.push(...rest);
 });
 
 test("Google から戻る所は、ほかの場所へ飛ばされない", async ({ page }) => {
@@ -225,7 +232,7 @@ test.describe("画面の絵（幅 320 と 390）", () => {
       await page.screenshot({ path: `${SHOTS}/${width}_4_名前を作る_使われているID.png` });
 
       await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
-      await expect(page.getByText("英字・数字・_")).toBeVisible();
+      await expect(page.getByText("英字・数字・_ で3〜20字")).toBeVisible();
       await page.waitForTimeout(600);
       await page.screenshot({ path: `${SHOTS}/${width}_5_名前を作る_入れた後.png` });
 
@@ -255,4 +262,43 @@ test("端末の暗い設定の時の絵（幅 390）", async ({ page }) => {
   await page.getByRole("button", { name: "はじめる" }).click();
   await expect(page).toHaveURL(/\/me$/);
   await page.screenshot({ path: `${SHOTS}/390_暗い_3_わたし.png` });
+});
+
+test("ID が短すぎる事は、手が止まってから知らせる", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("ab");
+  await expect(page.getByText("ID は3字以上です")).toBeVisible();
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
+});
+
+test("場面6 Supabase に届かない時も、打った字は消えず、もう一度押せば進める", async ({ page, request }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await request.get(`${MOCK}/__mock/down?on=1`);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByText("うまくいきませんでした。もう一度お試しください")).toBeVisible();
+  await expect(page).toHaveURL(/\/name$/);
+  await expect(page.getByLabel("呼び名", { exact: true })).toHaveValue("月夜のしおり");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("tsukiyo_shiori");
+
+  await request.get(`${MOCK}/__mock/down?on=0`);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("画面を開く時に Supabase に届かなければ、入口へ戻さず、読み込み直しを出す", async ({ page, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await request.get(`${MOCK}/__mock/down?on=1`);
+  await page.goto("/me");
+  await expect(page.getByText("うまく読み込めませんでした")).toBeVisible();
+  await expect(page).toHaveURL(/\/me$/);
+  await request.get(`${MOCK}/__mock/down?on=0`);
+  await page.getByRole("button", { name: "もう一度読み込む" }).click();
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+  // 失敗の知らせは画面のコンソールにも出るので、この確かめでは見張りから外す
+  (page as Page & { problems: string[] }).problems.length = 0;
 });
