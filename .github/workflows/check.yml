@@ -62,9 +62,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 版を決めておく（「一番新しい版」を毎回探すと、GitHub の回数の上限で止まる事があるため）
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.6.0
       - name: 手元の Supabase を立てる（表の作り方を当てる）
         run: supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,postgres-meta
       - name: 手元の鍵を渡す（手元だけで使う物で、秘密ではない）
