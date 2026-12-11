@@ -19,10 +19,10 @@ as $$
     normalize(
       regexp_replace(
         coalesce(t, ''),
-        '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u0600-\u0605\u061C\u06DD\u070F\u0890-\u0891\u08E2\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200C\u200E-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0000-\U000E007F]',
+        U&'[!0001-!001F!007F-!009F!00AD!034F!0600-!0605!061C!06DD!070F!0890-!0891!08E2!115F-!1160!17B4-!17B5!180B-!180F!200B-!200C!200E-!200F!2028-!202E!2060-!206F!2800!3164!FEFF!FFA0!FFF9-!FFFB!+0110BD!+0110CD!+013430-!+01343F!+01BCA0-!+01BCA3!+01D173-!+01D17A!+0E0000-!+0E007F]' UESCAPE '!',
         '', 'g'),
       NFC),
-    '^[\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+|[\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+$',
+    U&'^[!0020!00A0!1680!2000-!200A!202F!205F!3000]+|[!0020!00A0!1680!2000-!200A!202F!205F!3000]+$' UESCAPE '!',
     '', 'g')
 $$;
 
@@ -42,9 +42,9 @@ as $$
         translate(
           regexp_replace(
             translate(
-              lower(translate(normalize(coalesce(t, ''), NFKC), 'АВЕКМНОРСТУХІЈЅавекмнорстухіјѕԁԛԝпΑΒΕΖΗΙΚΜΝΟΡΤΥΧαβεηικνορτυχωᎠᎡᎢᎣᎥᎩᎪᎫᎬᎳᎷᎻᏀᏂᏃᏚᏟᏦᏞᏢᏙᏴᏔ|!$@€', 'abekmhopctyxijsabekmhopctyxijsdqwnabezhikmnoptyxabenikvoptuxwdrtoiyajewmhghzscklpvbwiisae')),
-              'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ', 'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ'),
-            '[^a-z0-9ぁ-ゖ一-鿿㐀-䶿𠀀-𱍏]', '', 'g'),
+              lower(translate(normalize(coalesce(t, ''), NFKC), U&'!0410!0412!0415!041A!041C!041D!041E!0420!0421!0422!0423!0425!0406!0408!0405!0430!0432!0435!043A!043C!043D!043E!0440!0441!0442!0443!0445!0456!0458!0455!0501!051B!051D!043F!0391!0392!0395!0396!0397!0399!039A!039C!039D!039F!03A1!03A4!03A5!03A7!03B1!03B2!03B5!03B7!03B9!03BA!03BD!03BF!03C1!03C4!03C5!03C7!03C9!13A0!13A1!13A2!13A3!13A5!13A9!13AA!13AB!13AC!13B3!13B7!13BB!13C0!13C2!13C3!13DA!13DF!13E6!13DE!13E2!13D9!13F4!13D4|!!$@!20AC' UESCAPE '!', 'abekmhopctyxijsabekmhopctyxijsdqwnabezhikmnoptyxabenikvoptuxwdrtoiyajewmhghzscklpvbwiisae')),
+              U&'!30A1!30A2!30A3!30A4!30A5!30A6!30A7!30A8!30A9!30AA!30AB!30AC!30AD!30AE!30AF!30B0!30B1!30B2!30B3!30B4!30B5!30B6!30B7!30B8!30B9!30BA!30BB!30BC!30BD!30BE!30BF!30C0!30C1!30C2!30C3!30C4!30C5!30C6!30C7!30C8!30C9!30CA!30CB!30CC!30CD!30CE!30CF!30D0!30D1!30D2!30D3!30D4!30D5!30D6!30D7!30D8!30D9!30DA!30DB!30DC!30DD!30DE!30DF!30E0!30E1!30E2!30E3!30E4!30E5!30E6!30E7!30E8!30E9!30EA!30EB!30EC!30ED!30EE!30EF!30F0!30F1!30F2!30F3!30F4!30F5!30F6' UESCAPE '!', U&'!3041!3042!3043!3044!3045!3046!3047!3048!3049!304A!304B!304C!304D!304E!304F!3050!3051!3052!3053!3054!3055!3056!3057!3058!3059!305A!305B!305C!305D!305E!305F!3060!3061!3062!3063!3064!3065!3066!3067!3068!3069!306A!306B!306C!306D!306E!306F!3070!3071!3072!3073!3074!3075!3076!3077!3078!3079!307A!307B!307C!307D!307E!307F!3080!3081!3082!3083!3084!3085!3086!3087!3088!3089!308A!308B!308C!308D!308E!308F!3090!3091!3092!3093!3094!3095!3096' UESCAPE '!'),
+            U&'[^a-z0-9!3041-!3096!4E00-!9FFF!3400-!4DBF!+020000-!+03134F]' UESCAPE '!', '', 'g'),
           '0134578l', 'oieastbi'),
         'rn', 'm', 'g'),
       'vv', 'w', 'g'),
@@ -82,7 +82,7 @@ immutable
 set search_path = ''
 as $$
   select case
-    when regexp_replace(coalesce(t, ''), '[\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\u200D\uFE00-\uFE0F\U000E0100-\U000E01EF\u0300-\u036F\u20D0-\u20FF]', '', 'g') = '' then 'nickname_empty'
+    when regexp_replace(coalesce(t, ''), U&'[!0020!00A0!1680!2000-!200A!202F!205F!3000!200D!FE00-!FE0F!+0E0100-!+0E01EF!0300-!036F!20D0-!20FF]' UESCAPE '!', '', 'g') = '' then 'nickname_empty'
     when char_length(t) > 20 then 'nickname_long'
     when private.nickname_looks_official(t) then 'nickname_reserved'
   end
