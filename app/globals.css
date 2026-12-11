@@ -212,6 +212,13 @@ a {
   color: var(--alert);
 }
 
+/* 知らせの文は、言葉の途中で折り返さない（句点の後の折り返しの印でだけ折る。入りきらない時だけ、どこでも折る） */
+.reason,
+.error {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* ── 名前の欄 ─────────────────────────────── */
 .name-form {
   margin-top: 24px;

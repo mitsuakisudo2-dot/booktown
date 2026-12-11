@@ -39,7 +39,7 @@ export default async function EntryPage({
       </form>
       {e === "failed" && (
         <p className="error" role="alert">
-          うまく入れませんでした。もう一度お試しください
+          うまく入れませんでした。<wbr />もう一度お試しください
         </p>
       )}
     </main>

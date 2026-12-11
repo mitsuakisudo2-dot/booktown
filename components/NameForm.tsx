@@ -242,7 +242,7 @@ export default function NameForm({
         </button>
         {failure ? (
           <p className="reason error" role="alert">
-            うまくいきませんでした。もう一度お試しください
+            うまくいきませんでした。<wbr />もう一度お試しください
           </p>
         ) : (
           reason && <p className="reason">{reason}</p>
