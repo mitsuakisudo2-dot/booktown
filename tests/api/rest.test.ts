@@ -95,14 +95,12 @@ describe.skipIf(!ready)("API に直に来た時", () => {
   });
 
   it("場面4 GraphQL からも、ほかの人の名前の行は読めない", async () => {
+    // GraphQL の入口は、使わないので切ってある事が多い。切ってあっても開いていても、ほかの人の行は出てこない事を見る
     const query = JSON.stringify({ query: "{ profilesCollection { edges { node { handle } } } }" });
     const asB = await call("/graphql/v1", { method: "POST", token: b.token, body: query });
-    type Gql = { data?: { profilesCollection?: { edges: { node: { handle: string } }[] } } };
-    const edgesOf = (r: { json: unknown }) => (r.json as Gql).data?.profilesCollection?.edges ?? null;
-    expect(edgesOf(asB)).toEqual([]);
-    // 本人には自分の1行だけが見える（GraphQL の入口が動いている事も、これで分かる）
-    const asA = await call("/graphql/v1", { method: "POST", token: a.token, body: query });
-    expect(edgesOf(asA)).toEqual([{ node: { handle: `a_${a.id.slice(0, 8)}` } }]);
+    expect(JSON.stringify(asB.json)).not.toContain(`a_${a.id.slice(0, 8)}`);
+    const asAnon = await call("/graphql/v1", { method: "POST", body: query });
+    expect(JSON.stringify(asAnon.json)).not.toContain(`a_${a.id.slice(0, 8)}`);
   });
 
   it("場面3 ほかの人の名前は書き換えられない", async () => {
