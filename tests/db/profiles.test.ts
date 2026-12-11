@@ -1,0 +1,418 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BOOKS, MOODS } from "@/lib/names/dice";
+import { cleanNickname, handleProblem, nicknameProblem, normalizeHandle } from "@/lib/names/rules";
+import { Db } from "./db";
+
+// 名前の表の決まりを、データの置き場の側で確かめる。
+// アプリを通さずに来ても（API に直に来ても）断られるかを、2人の立場で攻めて見る。
+
+const cp = (...codes: number[]) => String.fromCodePoint(...codes);
+
+let db: Db;
+beforeAll(async () => {
+  db = await Db.open();
+});
+afterAll(async () => {
+  await db.close();
+});
+
+describe("場面1 ID は1人に1つ", () => {
+  it("ほかの人が使っている ID は取れない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      const r = await db.refused(b, "insert into public.profiles (nickname, handle) values ('しおり', 'shiori')");
+      expect(r.code).toBe("23505");
+    }));
+
+  it("大文字や全角で打っても、同じ ID と数える", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      for (const typed of ["SHIORI", "ｓｈｉｏｒｉ"]) {
+        const r = await db.refused(b, "insert into public.profiles (nickname, handle) values ('x', $1)", [typed]);
+        expect(r.code).toBe("23505");
+      }
+    }));
+
+  it("1人が名前の行を2つ持てない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      const r = await db.refused(a, "insert into public.profiles (nickname, handle) values ('二つ目', 'second_one')");
+      expect(r.code).toBe("23505");
+    }));
+
+  it("2人が同時に同じ ID を取りに来ても、片方だけが入る", async () => {
+    const setup = await Db.open();
+    const one = await Db.open();
+    const two = await Db.open();
+    const a = await setup.newUser();
+    const b = await setup.newUser();
+    try {
+      const claim = async (conn: Db, who: { id: string }) => {
+        await conn.query("begin");
+        await conn.query("set local role authenticated");
+        await conn.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: who.id, role: "authenticated" })]);
+        await conn.query("insert into public.profiles (nickname, handle) values ('同時', 'same_time')");
+      };
+      await claim(one, a);
+      const second = claim(two, b).then(
+        () => "ok",
+        (e: { code?: string }) => e.code,
+      );
+      await one.query("commit");
+      expect(await second).toBe("23505");
+      await two.query("rollback");
+      const { rows } = await setup.query("select count(*)::int as n from public.profiles where handle = 'same_time'");
+      expect(rows[0].n).toBe(1);
+    } finally {
+      await setup.query("delete from auth.users where id = any($1)", [[a.id, b.id]]);
+      await Promise.all([setup.close(), one.close(), two.close()]);
+    }
+  });
+});
+
+describe("場面2 入れた字が仕掛けとして動かない", () => {
+  it("見えない字と向きを変える字を外して保存し、画面の側と同じ結果になる", () =>
+    db.tx(async () => {
+      const samples = [
+        `${cp(0x202e)}月夜${cp(0x200b)}の${cp(0x2066)}しおり${cp(0xfeff)}`,
+        `${cp(0x3000)} 月夜 しおり ${cp(0x3000)}`,
+        "月夜\nの\tしおり",
+        cp(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+        cp(0x8fbb, 0xe0100),
+        `本${cp(0xe0041, 0xe0042)}虫`,
+        `${cp(0x115f, 0x3164)}x`,
+      ];
+      const a = await db.newUser();
+      await db.as(a, async () => {
+        for (const s of samples) {
+          const { rows } = await db.query<{ c: string }>("select private.clean_nickname($1) as c", [s]);
+          expect(rows[0].c).toBe(cleanNickname(s));
+        }
+      });
+      const { rows } = await db.createName(a, samples[0], "tsukiyo");
+      expect(rows[0].nickname).toBe("月夜のしおり");
+    }));
+
+  it("HTML や SQL に見える字は、ただの字として保存され、表はそのまま", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      const r1 = await db.createName(a, "<b>しおり</b>", "html_like");
+      expect(r1.rows[0].nickname).toBe("<b>しおり</b>");
+      const r2 = await db.createName(b, "'); drop table x;--", "sql_like");
+      expect(r2.rows[0].nickname).toBe("'); drop table x;--");
+      const { rows } = await db.query("select count(*)::int as n from public.profiles where user_id = any($1)", [[a.id, b.id]]);
+      expect(rows[0].n).toBe(2);
+    }));
+
+  it("ID に使えない字・長さは断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const cases: [string, string][] = [
+        ["shi-ori", "handle_chars"],
+        ["しおり", "handle_chars"],
+        ["shi ori", "handle_chars"],
+        ["ab", "handle_short"],
+        ["a".repeat(21), "handle_long"],
+      ];
+      for (const [h, problem] of cases) {
+        const r = await db.refused(a, "insert into public.profiles (nickname, handle) values ('x', $1)", [h]);
+        expect(r).toEqual({ code: "23514", message: problem });
+      }
+    }));
+
+  it("空や見えない字だけの呼び名、21字の呼び名は断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const cases: [string, string][] = [
+        ["", "nickname_empty"],
+        [cp(0x3000, 0x200b, 0x200d, 0xfe0f), "nickname_empty"],
+        ["あ".repeat(21), "nickname_long"],
+      ];
+      for (const [n, problem] of cases) {
+        const r = await db.refused(a, "insert into public.profiles (nickname, handle) values ($1, 'abc')", [n]);
+        expect(r).toEqual({ code: "23514", message: problem });
+      }
+      const ok = await db.createName(a, cp(0x1f4da).repeat(20), "emoji_ok");
+      expect(ok.rows).toHaveLength(1);
+    }));
+
+  it("長さと字の種類の決まりは、画面の側と同じ", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const nicknames = ["", "あ".repeat(20), "あ".repeat(21), cp(0x200d, 0x3000), cp(0x1f4da).repeat(21), "月夜のしおり"];
+      const handles = ["", "ab", "abc", "a".repeat(20), "a".repeat(21), "shi-ori", "SHIORI", "@shiori"];
+      await db.as(a, async () => {
+        for (const n of nicknames) {
+          const { rows } = await db.query<{ p: string | null }>("select private.nickname_problem(private.clean_nickname($1)) as p", [n]);
+          expect(rows[0].p).toBe(nicknameProblem(cleanNickname(n)));
+        }
+        for (const typed of handles) {
+          const h = normalizeHandle(typed);
+          const { rows } = await db.query<{ p: string | null }>("select private.handle_problem($1) as p", [h]);
+          expect(rows[0].p).toBe(handleProblem(h));
+        }
+      });
+    }));
+});
+
+describe("場面3 自分の名前は、自分だけが変えられる", () => {
+  it("ほかの人の名前は書き換えられない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      const { rowCount } = await db.as(b, () =>
+        db.query("update public.profiles set nickname = '乗っ取り' where user_id = $1", [a.id]),
+      );
+      expect(rowCount).toBe(0);
+      const { rows } = await db.query("select nickname from public.profiles where user_id = $1", [a.id]);
+      expect(rows[0].nickname).toBe("しおり");
+    }));
+
+  it("ほかの人の名前の行を作れない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      const r = await db.refused(b, "insert into public.profiles (user_id, nickname, handle) values ($1, 'x', 'someone')", [a.id]);
+      expect(r.code).toBe("42501");
+    }));
+
+  it("自分の行の持ち主や作った日を変えられない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      expect((await db.refused(a, "update public.profiles set user_id = $1", [b.id])).code).toBe("42501");
+      expect((await db.refused(a, "update public.profiles set created_at = now() - interval '1 year'")).code).toBe("42501");
+    }));
+
+  it("名前の行は消せない（消えるのはログインの名簿から人を消した時だけ）", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      expect((await db.refused(a, "delete from public.profiles")).code).toBe("42501");
+      await db.query("delete from auth.users where id = $1", [a.id]);
+      const { rows } = await db.query("select count(*)::int as n from public.profiles where user_id = $1", [a.id]);
+      expect(rows[0].n).toBe(0);
+    }));
+
+  it("入っていない人は、読むことも書くことも、ID を確かめることもできない", () =>
+    db.tx(async () => {
+      expect((await db.refused("anon", "select * from public.profiles")).code).toBe("42501");
+      expect((await db.refused("anon", "insert into public.profiles (nickname, handle) values ('x', 'anon_user')")).code).toBe("42501");
+      expect((await db.refused("anon", "select public.check_name('x', 'abc')")).code).toBe("42501");
+    }));
+
+  it("自分の名前は変えられ、直した日が新しくなる", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      await db.query("update public.profiles set updated_at = now() - interval '1 day' where user_id = $1", [a.id]);
+      const { rows } = await db.as(a, () =>
+        db.query<{ nickname: string; handle: string; fresh: boolean }>(
+          "update public.profiles set nickname = '栞', handle = 'Shiori_2' returning nickname, handle, updated_at > now() - interval '1 minute' as fresh",
+        ),
+      );
+      expect(rows[0]).toEqual({ nickname: "栞", handle: "shiori_2", fresh: true });
+    }));
+});
+
+describe("場面4 ログインの情報は、ほかの人に見えない", () => {
+  it("ほかの人の名前の行は読めない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      await db.createName(b, "文庫", "bunko");
+      const { rows } = await db.as(b, () => db.query<{ handle: string }>("select handle from public.profiles"));
+      expect(rows.map((r) => r.handle)).toEqual(["bunko"]);
+    }));
+
+  it("ログインの名簿（メールなど）は読めない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      expect((await db.refused(a, "select email from auth.users")).code).toBe("42501");
+      expect((await db.refused("anon", "select email from auth.users")).code).toBe("42501");
+    }));
+
+  it("名前の行にメールの欄は無い", async () => {
+    const { rows } = await db.query<{ column_name: string }>(
+      "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'profiles' order by ordinal_position",
+    );
+    expect(rows.map((r) => r.column_name)).toEqual(["user_id", "nickname", "handle", "created_at", "updated_at"]);
+  });
+
+  it("ID を確かめて分かるのは「使われているか」だけで、自分の今の ID は使われていないと数える", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const b = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      const { rows } = await db.as(b, () => db.query<{ r: Record<string, unknown> }>("select public.check_name('文庫', 'SHIORI') as r"));
+      expect(rows[0].r).toEqual({ nickname: null, handle: "handle_taken" });
+      const mine = await db.as(a, () => db.query<{ r: Record<string, unknown> }>("select public.check_name('しおり', 'shiori') as r"));
+      expect(mine.rows[0].r).toEqual({ nickname: null, handle: null });
+    }));
+});
+
+describe("場面8 運営になりすませない", () => {
+  const cyrillicO = cp(0x43e);
+  const official = [
+    "BookTown読書会",
+    "ブックタウン",
+    "ぶっくたうん",
+    "ﾌﾞｯｸﾀｳﾝ",
+    "Ｂｏｏｋ　Ｔｏｗｎ",
+    "Book・Town",
+    "B00kT0wn",
+    `b${cyrillicO}${cyrillicO}ktown`,
+    "運営です",
+    "BookTown公式",
+    "公式アカウント",
+    "スタッフ",
+    "オフィシャル",
+    "ADM1N",
+    "Official",
+    "staff",
+  ];
+  const fine = ["月夜のしおり", "バドミントン部", "読書家", "公園のベンチ", "運動会", "booklover", "town"];
+
+  it("運営に見える呼び名は断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      for (const n of official) {
+        const r = await db.refused(a, "insert into public.profiles (nickname, handle) values ($1, 'abc')", [n]);
+        expect(r, n).toEqual({ code: "23514", message: "nickname_reserved" });
+      }
+    }));
+
+  it("運営と関係ない呼び名は通る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.as(a, async () => {
+        for (const n of fine) {
+          const { rows } = await db.query<{ r: { nickname: string | null } }>("select public.check_name($1, 'abc') as r", [n]);
+          expect(rows[0].r.nickname, n).toBeNull();
+        }
+      });
+    }));
+
+  const officialHandles = [
+    "booktown",
+    "book_town",
+    "b00kt0wn",
+    "booktown_jp",
+    "my_booktown",
+    "official_x",
+    "admin",
+    "adm1n",
+    "adrnin",
+    "staff",
+    "support_team",
+    "moderator",
+    "unei",
+    "unei_san",
+    "x_unei",
+    "koushiki",
+  ];
+  const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei"];
+
+  it("運営に見える ID は断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      for (const h of officialHandles) {
+        const r = await db.refused(a, "insert into public.profiles (nickname, handle) values ('x', $1)", [h]);
+        expect(r, h).toEqual({ code: "23514", message: "handle_reserved" });
+      }
+    }));
+
+  it("運営と関係ない ID は通る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.as(a, async () => {
+        for (const h of fineHandles) {
+          const { rows } = await db.query<{ r: { handle: string | null } }>("select public.check_name('x', $1) as r", [h]);
+          expect(rows[0].r.handle, h).toBeNull();
+        }
+      });
+    }));
+
+  it("変える時も同じ決まりで断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "しおり", "shiori");
+      expect(await db.refused(a, "update public.profiles set handle = 'booktown_staff'")).toEqual({
+        code: "23514",
+        message: "handle_reserved",
+      });
+      expect(await db.refused(a, "update public.profiles set nickname = '運営'")).toEqual({
+        code: "23514",
+        message: "nickname_reserved",
+      });
+    }));
+});
+
+describe("サイコロの言葉", () => {
+  it("すべての組み合わせが、置き場の側の決まりも通る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.as(a, async () => {
+        for (const m of MOODS) {
+          for (const b of BOOKS) {
+            const { rows } = await db.query<{ r: unknown }>("select public.check_name($1, $2) as r", [
+              m.word + b.word,
+              `${m.reading}_${b.reading}`,
+            ]);
+            expect(rows[0].r, m.word + b.word).toEqual({ nickname: null, handle: null });
+          }
+        }
+      });
+    }));
+});
+
+describe("許しの形", () => {
+  it("名前の表は、データの置き場の側の決まり（RLS）が付いている", async () => {
+    const { rows } = await db.query<{ on: boolean }>("select relrowsecurity as on from pg_class where oid = 'public.profiles'::regclass");
+    expect(rows[0].on).toBe(true);
+  });
+
+  it("入っていない人には、名前の表への許しが1つも無い", async () => {
+    const { rows } = await db.query<{ n: number }>(
+      `select count(*)::int as n from unnest(array['select','insert','update','delete','truncate','references','trigger']) p
+       where has_table_privilege('anon', 'public.profiles', p)`,
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  it("入っている人は、読むのと、呼び名と ID を書くことだけ", async () => {
+    const q = async (sql: string) => (await db.query<{ v: boolean }>(`select ${sql} as v`)).rows[0].v;
+    expect(await q("has_table_privilege('authenticated', 'public.profiles', 'select')")).toBe(true);
+    for (const p of ["delete", "truncate", "references", "trigger"]) {
+      expect(await q(`has_table_privilege('authenticated', 'public.profiles', '${p}')`), p).toBe(false);
+    }
+    for (const col of ["user_id", "created_at", "updated_at"]) {
+      for (const p of ["insert", "update"]) {
+        expect(await q(`has_column_privilege('authenticated', 'public.profiles', '${col}', '${p}')`), `${col} ${p}`).toBe(false);
+      }
+    }
+    for (const col of ["nickname", "handle"]) {
+      for (const p of ["insert", "update"]) {
+        expect(await q(`has_column_privilege('authenticated', 'public.profiles', '${col}', '${p}')`), `${col} ${p}`).toBe(true);
+      }
+    }
+  });
+
+  it("中で使う関数は、入っていない人には呼べない", async () => {
+    const { rows } = await db.query<{ name: string }>(
+      `select p.oid::regprocedure::text as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where (n.nspname = 'private' or (n.nspname = 'public' and p.proname = 'check_name'))
+         and has_function_privilege('anon', p.oid, 'execute')`,
+    );
+    expect(rows).toEqual([]);
+  });
+});

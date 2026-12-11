@@ -1,0 +1,111 @@
+"use server";
+
+import { randomInt } from "node:crypto";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { handleCandidates } from "@/lib/names/dice";
+import { isProblem, type Problem, type Problems } from "@/lib/names/rules";
+import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
+
+// 画面から呼ぶサーバーの処理。どれも最初に「だれが入っているか」を確かめ直す。
+// 届いた値は信じず、字の種類と長さを見てから使う。
+
+const LIMIT = 200;
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.slice(0, LIMIT) : "";
+}
+
+async function requestOrigin(): Promise<string> {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const proto = h.get("x-forwarded-proto") === "https" ? "https" : "http";
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) throw new Error("住所が読めません");
+  return `${proto}://${host}`;
+}
+
+export async function signInWithGoogle(): Promise<void> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${await requestOrigin()}/auth/callback`,
+      // 前に選んだ Google アカウントで勝手に進まず、毎回選べるようにする
+      queryParams: { prompt: "select_account" },
+    },
+  });
+  if (error || !data.url) redirect("/?e=failed");
+  redirect(data.url);
+}
+
+export async function signOut(): Promise<void> {
+  const supabase = await createClient();
+  // この端末だけ出る（ほかの端末は入ったまま）
+  await supabase.auth.signOut({ scope: "local" });
+  redirect("/");
+}
+
+type CheckResult = Problems | { error: "signed_out" | "failed" };
+
+/** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む） */
+export async function checkName(nickname: unknown, handle: unknown): Promise<CheckResult> {
+  const supabase = await createClient();
+  if (!(await currentUser(supabase))) return { error: "signed_out" };
+  const { data, error } = await supabase.rpc("check_name", {
+    nickname: text(nickname),
+    handle: text(handle),
+  });
+  if (error || typeof data !== "object" || data === null) return { error: "failed" };
+  const result = data as Record<string, unknown>;
+  return {
+    nickname: isProblem(result.nickname) ? result.nickname : null,
+    handle: isProblem(result.handle) ? result.handle : null,
+  };
+}
+
+/** サイコロの ID。呼び名をサイコロで作った直後なら、その読みを先に試す。空いている物だけを返す */
+export async function rollHandle(reading: unknown): Promise<{ handle: string } | { error: "signed_out" | "failed" }> {
+  const supabase = await createClient();
+  if (!(await currentUser(supabase))) return { error: "signed_out" };
+  const random = () => randomInt(0, 1_000_000) / 1_000_000;
+  const candidates = handleCandidates(typeof reading === "string" ? reading : null, random);
+  for (const handle of candidates) {
+    const { data, error } = await supabase.rpc("check_name", { nickname: "", handle });
+    if (error) return { error: "failed" };
+    if ((data as Record<string, unknown> | null)?.handle === null) return { handle };
+  }
+  return { error: "failed" };
+}
+
+type SaveResult = { problems: Problems } | { error: "signed_out" | "failed" };
+
+/** 名前を保存する。初めてなら作り、あれば直す。うまくいけば「わたし」へ */
+export async function saveName(nickname: unknown, handle: unknown): Promise<SaveResult> {
+  const supabase = await createClient();
+  const user = await currentUser(supabase);
+  if (!user) return { error: "signed_out" };
+
+  const values = { nickname: text(nickname), handle: text(handle) };
+  const existing = await myProfile(supabase, user);
+  const { error } = existing
+    ? await supabase.from("profiles").update(values).eq("user_id", user.id)
+    : await supabase.from("profiles").insert(values);
+
+  if (error) {
+    // ほかの画面で先に作り終えていた時は、そのまま「わたし」へ
+    if (error.code === "23505" && error.message?.includes("profiles_pkey")) redirect("/me");
+    const problem = problemFromError(error);
+    if (problem) {
+      const isNickname = problem.startsWith("nickname_");
+      return { problems: { nickname: isNickname ? problem : null, handle: isNickname ? null : problem } };
+    }
+    return { error: "failed" };
+  }
+  redirect("/me");
+}
+
+function problemFromError(error: { code?: string; message?: string }): Problem | null {
+  if (error.code === "23514" && isProblem(error.message)) return error.message;
+  if (error.code === "23505" && error.message?.includes("profiles_handle_key")) return "handle_taken";
+  return null;
+}

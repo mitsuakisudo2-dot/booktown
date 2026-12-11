@@ -1,0 +1,370 @@
+/* 色・字の大きさ・形は「部品の決まり」の値。夜の色は端末の暗い設定に合わせる。 */
+/* 名前の字（BookTown）だけ Shippori 明朝（SIL Open Font License。public/fonts/OFL.txt）。ほかは端末の字。 */
+@font-face {
+  font-family: "Shippori Mincho";
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/shippori-mincho-600-latin.woff2") format("woff2");
+}
+
+:root {
+  --paper: #f8f3eb;
+  --sheet: #fffcf7;
+  --band: #f1e8da;
+  --line: #ebe2d6;
+  --line-2: #d4c7b6;
+  --field: #857767;
+  --ink: #2e2823;
+  --ink-2: #64594f;
+  --green: #294b3e;
+  --on-green: #f7f4ee;
+  --green-fill: #294b3e;
+  --on-green-fill: #f7f4ee;
+  --alert: #a83c2a;
+
+  --t-cap: 12px;
+  --t-meta: 14px;
+  --t-ui: 14px;
+  --t-ui-l: 16px;
+  --t-page: 16px;
+  --t-title: 20px;
+
+  --tap: 44px;
+  --gutter: 16px;
+  --r-box: 12px;
+  --r-pill: 999px;
+
+  --gothic: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+    "Yu Gothic", Meiryo, sans-serif;
+  --mincho: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1a1613;
+    --sheet: #241f1b;
+    --band: #2c2622;
+    --line: #3a332d;
+    --line-2: #4a423b;
+    --field: #8a7e72;
+    --ink: #efe7dc;
+    --ink-2: #c7bbad;
+    --green: #9cc7b0;
+    --on-green: #12201a;
+    --green-fill: #3d7560;
+    --on-green-fill: #f7f4ee;
+    --alert: #ee8f7b;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--gothic);
+  font-size: var(--t-page);
+  line-height: 1.6;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* ── 1枚の画面の外枠 ───────────────────────── */
+.page {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 24px var(--gutter) 48px;
+}
+
+.title {
+  font-size: var(--t-title);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.lead {
+  margin-top: 4px;
+  font-size: var(--t-meta);
+  color: var(--ink-2);
+}
+
+/* 戻る（‹ だけ。押せる広さは 44） */
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap);
+  height: var(--tap);
+  margin: -8px 0 4px -12px;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--green);
+  text-decoration: none;
+}
+
+/* ── 入口 ───────────────────────────────── */
+.entry {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 0 var(--gutter) 12vh;
+  text-align: center;
+}
+
+.brand {
+  font-family: var(--mincho);
+  font-weight: 600;
+  font-size: clamp(2.25rem, 11vw, 3rem);
+  line-height: 1.1;
+  color: var(--green);
+}
+
+.entry .note {
+  font-size: var(--t-ui-l);
+  line-height: 1.7;
+}
+
+.entry .error {
+  margin-top: -12px;
+}
+
+/* ── ボタン ─────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  padding: 10px 24px;
+  border: 1.5px solid var(--field);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--green);
+  font: inherit;
+  font-size: var(--t-ui);
+  font-weight: 700;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.08s ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.btn.fill {
+  border-color: var(--green-fill);
+  background: var(--green-fill);
+  color: var(--on-green-fill);
+  font-size: var(--t-ui-l);
+  min-height: 48px;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.btn.wide {
+  width: 100%;
+}
+
+.reason {
+  margin-top: 8px;
+  font-size: var(--t-meta);
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.error {
+  font-size: var(--t-meta);
+  color: var(--alert);
+}
+
+/* ── 名前の欄 ─────────────────────────────── */
+.name-form {
+  margin-top: 24px;
+}
+
+.name-form .label {
+  display: block;
+  margin-top: 10px;
+  font-size: var(--t-ui);
+  font-weight: 700;
+}
+
+.name-form .label:first-child {
+  margin-top: 0;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1.5px solid var(--field);
+  border-radius: var(--r-box);
+  background: var(--sheet);
+}
+
+.field:focus-within {
+  border-color: var(--green);
+  outline: 2px solid var(--green);
+  outline-offset: -1px;
+}
+
+.field.invalid,
+.field.invalid:focus-within {
+  border-color: var(--alert);
+  outline-color: var(--alert);
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-page);
+  outline: none;
+}
+
+.field .at {
+  color: var(--ink-2);
+  margin-right: 1px;
+}
+
+.dice {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-box);
+  background: transparent;
+  color: var(--green);
+  cursor: pointer;
+  transition: transform 0.08s ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dice:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.dice:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dice svg {
+  width: 36px;
+  height: 36px;
+}
+
+.hint {
+  min-height: 1.5em;
+  margin-top: 6px;
+  font-size: var(--t-meta);
+  color: var(--ink-2);
+}
+
+.hint.error {
+  color: var(--alert);
+}
+
+.submit {
+  margin-top: 28px;
+}
+
+/* ── わたし ─────────────────────────────── */
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.face {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--green-fill);
+  color: var(--on-green-fill);
+  font-family: var(--mincho);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.who .nickname {
+  font-size: var(--t-ui-l);
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.who .handle {
+  font-size: var(--t-meta);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.actions form {
+  display: contents;
+}

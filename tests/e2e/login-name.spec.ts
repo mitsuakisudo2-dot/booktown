@@ -1,0 +1,258 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// 画面を通しで触る確かめ。見せかけの Supabase（tests/e2e/mock-supabase.ts）を相手にする。
+// 名前の決まりそのものは tests/db で確かめ、ここでは画面の動きと守りを見る。
+
+const MOCK = "http://127.0.0.1:54399";
+const SHOTS = "e2e-screens";
+
+test.beforeEach(async ({ page, request }) => {
+  await request.get(`${MOCK}/__mock/reset`);
+  // 守り（CSP）に止められた物や、画面の失敗が無いかを、どの確かめでも見張る
+  const problems: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") problems.push(m.text());
+  });
+  page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("dialog", (d) => {
+    problems.push(`ダイアログが出た：${d.message()}`);
+    void d.dismiss();
+  });
+  (page as Page & { problems: string[] }).problems = problems;
+});
+
+test.afterEach(async ({ page }) => {
+  expect((page as Page & { problems: string[] }).problems).toEqual([]);
+});
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Google で入る" }).click();
+}
+
+async function createName(page: Page, nickname: string, handle: string) {
+  await page.getByLabel("呼び名", { exact: true }).fill(nickname);
+  await page.getByLabel("ID", { exact: true }).fill(handle);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+}
+
+test("入る → 名前を作る（サイコロ）→ わたし", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "BookTown" })).toBeVisible();
+
+  await signIn(page);
+  await expect(page).toHaveURL(/\/name$/);
+  await expect(page.getByRole("heading", { name: "名前を作る" })).toBeVisible();
+
+  // 欄は空っぽで始まり、「はじめる」は押せない（理由を1行出す）
+  await expect(page.getByLabel("呼び名", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
+  await expect(page.getByText("呼び名と ID を入れると押せます")).toBeVisible();
+
+  // 呼び名のサイコロの直後に ID のサイコロを押すと、その読みになる
+  await page.getByRole("button", { name: "呼び名をサイコロで決める" }).click();
+  const nickname = await page.getByLabel("呼び名", { exact: true }).inputValue();
+  expect(nickname).not.toBe("");
+  expect(nickname).not.toMatch(/[0-9]/);
+  await page.getByRole("button", { name: "ID をサイコロで決める" }).click();
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue(/^[a-z]+_[a-z]+$/);
+  const handle = await page.getByLabel("ID", { exact: true }).inputValue();
+
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeEnabled();
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByRole("heading", { name: "わたし" })).toBeVisible();
+  await expect(page.getByText(nickname, { exact: true })).toBeVisible();
+  await expect(page.getByText(`@${handle}`, { exact: true })).toBeVisible();
+});
+
+test("場面6 途中でやめても、次は続きから", async ({ page, context }) => {
+  await signIn(page);
+  await expect(page).toHaveURL(/\/name$/);
+
+  // 名前を作らずに閉じて、開き直すと、また名前を作る画面
+  await page.close();
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL(/\/name$/);
+
+  await createName(again, "月夜のしおり", "tsukiyo_shiori");
+
+  // 作った後は、開き直しても名前が残り、名前を作る画面には戻らない
+  await again.reload();
+  await expect(again.getByText("月夜のしおり", { exact: true })).toBeVisible();
+  await again.goto("/name");
+  await expect(again).toHaveURL(/\/me$/);
+  await again.goto("/");
+  await expect(again).toHaveURL(/\/me$/);
+});
+
+test("呼び名と ID を変える", async ({ page }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+
+  await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+  await expect(page).toHaveURL(/\/me\/edit$/);
+  await expect(page.getByLabel("呼び名", { exact: true })).toHaveValue("月夜のしおり");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("tsukiyo_shiori");
+
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByLabel("ID", { exact: true }).fill("Amenohi_Bunko");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("amenohi_bunko");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("雨の日の文庫", { exact: true })).toBeVisible();
+  await expect(page.getByText("@amenohi_bunko", { exact: true })).toBeVisible();
+
+  // 戻る（‹）で、変えずに「わたし」へ
+  await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+  await page.getByRole("link", { name: "わたしに戻る" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("場面1 使われている ID は、その場で知らせ、保存できない", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
+  await expect(page.getByText("赤い字の所を直すと押せます")).toBeVisible();
+  await expect(page.getByLabel("ID", { exact: true })).toHaveAttribute("aria-invalid", "true");
+});
+
+test("場面2 入れた字が仕掛けとして動かない", async ({ page }) => {
+  await signIn(page);
+  await createName(page, "<b>太字</b><i>x</i>", "html_like");
+  const nickname = page.locator(".nickname");
+  await expect(nickname).toHaveText("<b>太字</b><i>x</i>");
+  await expect(nickname.locator("b, i")).toHaveCount(0);
+});
+
+test("場面5 招いていない人には、招待した人だけと伝え、ほかは何も言わない", async ({ page, request }) => {
+  await request.get(`${MOCK}/__mock/next-login?as=stranger`);
+  await signIn(page);
+  await expect(page).toHaveURL(/\/\?e=invite$/);
+  await expect(page.getByText("いまは招待した人だけが入れます")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Google で入る" })).toHaveCount(0);
+  await page.getByRole("link", { name: "戻る" }).click();
+  await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
+  // 名前の画面には入れない
+  await page.goto("/name");
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("場面8 運営に見える言葉は、その場で知らせる", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("BookTown運営");
+  await page.getByLabel("ID", { exact: true }).fill("booktown_staff");
+  await expect(page.getByText("運営と見分けにくい言葉は使えません")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
+});
+
+test("ID に使えない字は、すぐに知らせる", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("ID", { exact: true }).fill("shi-ori");
+  await expect(page.getByText("使えるのは英字・数字・_ だけです")).toBeVisible();
+  // 全角や大文字、頭の @ はそろえる
+  await page.getByLabel("ID", { exact: true }).fill("@ＳＨＩＯＲＩ");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("shiori");
+});
+
+test("ログアウトすると、この端末では入っていない状態に戻り、前の印では入れない", async ({ page, context }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  const before = await context.cookies();
+
+  await page.getByRole("button", { name: "ログアウト" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
+  await page.goto("/me");
+  await expect(page).toHaveURL(/\/$/);
+
+  // ログアウトの前の印を持ち込んでも、入れない
+  await context.addCookies(before);
+  await page.goto("/me");
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("場面4 ログインの印は、画面の JavaScript から読めない", async ({ page, context }) => {
+  await signIn(page);
+  await expect(page).toHaveURL(/\/name$/);
+  const auth = (await context.cookies()).filter((c) => c.name.startsWith("sb-"));
+  expect(auth.length).toBeGreaterThan(0);
+  for (const c of auth) {
+    expect(c.httpOnly, c.name).toBe(true);
+    expect(c.sameSite, c.name).toBe("Lax");
+  }
+  expect(await page.evaluate(() => document.cookie)).not.toContain("sb-");
+});
+
+test("どの画面にも守りの返事（CSP など）が付く", async ({ page }) => {
+  for (const path of ["/", "/?e=invite"]) {
+    const res = await page.goto(path);
+    const headers = res!.headers();
+    expect(headers["content-security-policy"]).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["referrer-policy"]).toBe("same-origin");
+  }
+});
+
+test("Google から戻る所は、ほかの場所へ飛ばされない", async ({ page }) => {
+  await page.goto("/auth/callback?code=wrong&next=https://example.com/");
+  await expect(page).toHaveURL(/\/\?e=failed$/);
+  await expect(page.getByText("うまく入れませんでした。もう一度お試しください")).toBeVisible();
+});
+
+test.describe("画面の絵（幅 320 と 390）", () => {
+  for (const width of [320, 390]) {
+    test(`幅 ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto("/");
+      await page.screenshot({ path: `${SHOTS}/${width}_1_入口.png` });
+      await page.goto("/?e=invite");
+      await page.screenshot({ path: `${SHOTS}/${width}_2_招いていない人.png` });
+
+      await signIn(page);
+      await expect(page).toHaveURL(/\/name$/);
+      await page.screenshot({ path: `${SHOTS}/${width}_3_名前を作る_空.png` });
+
+      await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+      await page.getByLabel("ID", { exact: true }).fill("taken_id");
+      await expect(page.getByText("この ID は使われています")).toBeVisible();
+      await page.screenshot({ path: `${SHOTS}/${width}_4_名前を作る_使われているID.png` });
+
+      await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+      await expect(page.getByText("英字・数字・_")).toBeVisible();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: `${SHOTS}/${width}_5_名前を作る_入れた後.png` });
+
+      await page.getByRole("button", { name: "はじめる" }).click();
+      await expect(page).toHaveURL(/\/me$/);
+      await page.screenshot({ path: `${SHOTS}/${width}_6_わたし.png` });
+
+      await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+      await expect(page).toHaveURL(/\/me\/edit$/);
+      await page.screenshot({ path: `${SHOTS}/${width}_7_呼び名とIDを変える.png` });
+    });
+  }
+});
+
+test("端末の暗い設定の時の絵（幅 390）", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/");
+  await page.screenshot({ path: `${SHOTS}/390_暗い_1_入口.png` });
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/390_暗い_2_名前を作る.png` });
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await page.screenshot({ path: `${SHOTS}/390_暗い_3_わたし.png` });
+});

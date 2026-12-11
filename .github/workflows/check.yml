@@ -1,0 +1,86 @@
+name: 確かめ
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: アプリ（形・部品・画面を通しで）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 書き方の確かめ
+        run: pnpm lint
+      - name: 型の確かめ
+        run: pnpm typecheck
+      - name: 部品の確かめ（場面2・7 を含む）
+        run: pnpm test
+      - name: 組み立て
+        run: pnpm build
+      - name: 画面を動かす道具を入れる
+        run: pnpm exec playwright install --with-deps chromium
+      - name: 画面を通しで触る確かめ（場面1・2・4・5・6・8 を含む）
+        run: pnpm test:e2e
+      - name: 幅 320 と 390 の絵を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: e2e-screens/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  database:
+    name: データの置き場（2人で攻める）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: 手元の Supabase を立てる（表の作り方を当てる）
+        run: supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,postgres-meta
+      - name: 手元の鍵を渡す（手元だけで使う物で、秘密ではない）
+        run: |
+          supabase status -o json > /tmp/status.json
+          node -e '
+            const s = require("/tmp/status.json");
+            const out = [
+              "SUPABASE_API_URL=" + s.API_URL,
+              "SUPABASE_PUBLIC_KEY=" + (s.PUBLISHABLE_KEY || s.ANON_KEY),
+              "SUPABASE_ADMIN_KEY=" + (s.SECRET_KEY || s.SERVICE_ROLE_KEY),
+              "DATABASE_URL=" + s.DB_URL,
+            ];
+            require("fs").appendFileSync(process.env.GITHUB_ENV, out.join("\n") + "\n");
+          '
+      - name: 表の決まりの確かめ（場面1・2・3・4・8）
+        run: pnpm test:db
+      - name: API に直に来た時の確かめ（場面1・3・4・5）
+        run: pnpm test:api

@@ -1,0 +1,233 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { checkName, rollHandle, saveName } from "@/app/actions";
+import { rollNickname, type Rolled } from "@/lib/names/dice";
+import {
+  MESSAGES,
+  cleanNickname,
+  handleProblem,
+  nicknameProblem,
+  normalizeHandle,
+  type Problem,
+  type Problems,
+} from "@/lib/names/rules";
+
+// 呼び名と ID の欄。名前を作る画面と、変える画面で使う。
+// 字の種類や長さはすぐに、運営に見える言葉か・ID が使われているかは少し待ってサーバーに聞いて知らせる。
+
+const CHECK_DELAY_MS = 350;
+
+type Checked = { nickname: string; handle: string; problems: Problems };
+
+function cryptoRandom(): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+}
+
+function Dice() {
+  return (
+    <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+      <rect x="3" y="3" width="30" height="30" rx="7" fill="none" stroke="currentColor" strokeWidth="2.5" />
+      <circle cx="11.5" cy="11.5" r="2.8" fill="currentColor" />
+      <circle cx="18" cy="18" r="2.8" fill="currentColor" />
+      <circle cx="24.5" cy="24.5" r="2.8" fill="currentColor" />
+    </svg>
+  );
+}
+
+export default function NameForm({
+  submitLabel,
+  initial,
+}: {
+  submitLabel: string;
+  initial?: { nickname: string; handle: string };
+}) {
+  const [nickname, setNickname] = useState(initial?.nickname ?? "");
+  const [handle, setHandle] = useState(initial?.handle ?? "");
+  const [checked, setChecked] = useState<Checked | null>(null);
+  const [rolled, setRolled] = useState<Rolled | null>(null);
+  const [failure, setFailure] = useState(false);
+  const [rollingHandle, setRollingHandle] = useState(false);
+  const [saving, startSaving] = useTransition();
+  const composing = useRef(false);
+  const router = useRouter();
+
+  const cleaned = cleanNickname(nickname);
+  const nicknameEmpty = nicknameProblem(cleaned) === "nickname_empty";
+  const handleEmpty = handle === "";
+
+  // サーバーの答えは、今の欄の中身に対する物だけを使う
+  const fresh = checked && checked.nickname === cleaned && checked.handle === handle ? checked.problems : null;
+
+  const localNickname = nicknameEmpty ? null : nicknameProblem(cleaned);
+  const localHandle = handleEmpty ? null : handleProblem(handle);
+  const shownNickname: Problem | null = nicknameEmpty
+    ? null
+    : (localNickname ?? (fresh?.nickname === "nickname_empty" ? null : (fresh?.nickname ?? null)));
+  // 短すぎるのは、打っている途中によくあるので、手が止まってから出す
+  const shownHandle: Problem | null = handleEmpty
+    ? null
+    : localHandle && localHandle !== "handle_short"
+      ? localHandle
+      : (fresh?.handle ?? null);
+
+  const blocked = nicknameEmpty || handleEmpty || localNickname !== null || localHandle !== null;
+  const canSubmit = !blocked && shownNickname === null && shownHandle === null && !saving && !rollingHandle;
+
+  useEffect(() => {
+    if (cleaned === "" && handle === "") return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      const result = await checkName(cleaned, handle);
+      if (stale) return;
+      if ("error" in result) {
+        if (result.error === "signed_out") router.replace("/");
+        return;
+      }
+      setChecked({ nickname: cleaned, handle, problems: result });
+    }, CHECK_DELAY_MS);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [cleaned, handle, router]);
+
+  function onRollNickname() {
+    const next = rollNickname(cryptoRandom);
+    setNickname(next.nickname);
+    setRolled(next);
+    setFailure(false);
+  }
+
+  async function onRollHandle() {
+    setRollingHandle(true);
+    setFailure(false);
+    try {
+      const reading = rolled && rolled.nickname === nickname ? rolled.reading : null;
+      const result = await rollHandle(reading);
+      if ("error" in result) {
+        if (result.error === "signed_out") router.replace("/");
+        else setFailure(true);
+        return;
+      }
+      setHandle(result.handle);
+    } finally {
+      setRollingHandle(false);
+    }
+  }
+
+  function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setFailure(false);
+    startSaving(async () => {
+      const result = await saveName(cleaned, handle);
+      if (!result) return;
+      if ("error" in result) {
+        if (result.error === "signed_out") router.replace("/");
+        else setFailure(true);
+        return;
+      }
+      setChecked({ nickname: cleaned, handle, problems: result.problems });
+    });
+  }
+
+  let reason: string | null = null;
+  if (!canSubmit && !saving && !rollingHandle) {
+    reason = nicknameEmpty || handleEmpty ? "呼び名と ID を入れると押せます" : "赤い字の所を直すと押せます";
+  }
+
+  return (
+    <form className="name-form" onSubmit={onSubmit} noValidate>
+      <label className="label" htmlFor="nickname">
+        呼び名
+      </label>
+      <div className="row">
+        <div className={shownNickname ? "field invalid" : "field"}>
+          <input
+            id="nickname"
+            name="nickname"
+            type="text"
+            value={nickname}
+            onChange={(e) => {
+              setNickname(e.target.value);
+              setFailure(false);
+            }}
+            autoComplete="off"
+            enterKeyHint="next"
+            aria-invalid={shownNickname ? true : undefined}
+            aria-describedby="nickname-message"
+          />
+        </div>
+        <button className="dice" type="button" onClick={onRollNickname} aria-label="呼び名をサイコロで決める">
+          <Dice />
+        </button>
+      </div>
+      <p id="nickname-message" className="hint error" aria-live="polite">
+        {shownNickname ? MESSAGES[shownNickname] : ""}
+      </p>
+
+      <label className="label" htmlFor="handle">
+        ID
+      </label>
+      <div className="row">
+        <div className={shownHandle ? "field invalid" : "field"}>
+          <span className="at" aria-hidden="true">
+            @
+          </span>
+          <input
+            id="handle"
+            name="handle"
+            type="text"
+            value={handle}
+            onChange={(e) => {
+              const value = e.target.value;
+              setHandle(composing.current ? value : normalizeHandle(value));
+              setFailure(false);
+            }}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              composing.current = false;
+              setHandle(normalizeHandle(e.currentTarget.value));
+            }}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            aria-invalid={shownHandle ? true : undefined}
+            aria-describedby="handle-message"
+          />
+        </div>
+        <button
+          className="dice"
+          type="button"
+          onClick={onRollHandle}
+          disabled={rollingHandle}
+          aria-label="ID をサイコロで決める"
+        >
+          <Dice />
+        </button>
+      </div>
+      <p id="handle-message" className={shownHandle ? "hint error" : "hint"} aria-live="polite">
+        {shownHandle ? MESSAGES[shownHandle] : "英字・数字・_"}
+      </p>
+
+      <div className="submit">
+        <button className="btn fill wide" type="submit" disabled={!canSubmit}>
+          {submitLabel}
+        </button>
+        {failure ? (
+          <p className="reason error" role="alert">
+            うまくいきませんでした。もう一度お試しください
+          </p>
+        ) : (
+          reason && <p className="reason">{reason}</p>
+        )}
+      </div>
+    </form>
+  );
+}
