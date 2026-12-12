@@ -85,7 +85,13 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
     logFailure("checkName", error);
     return { error: "failed" };
   }
+  // 知らない形の返事は「問題なし」と見ずに、失敗と見る（保存の時と同じ倒し方）
   const result = data as Record<string, unknown>;
+  const known = (v: unknown) => v === null || isProblem(v);
+  if (!("nickname" in result) || !("handle" in result) || !known(result.nickname) || !known(result.handle)) {
+    logFailure("checkName.answer");
+    return { error: "failed" };
+  }
   return {
     nickname: isProblem(result.nickname) ? result.nickname : null,
     handle: isProblem(result.handle) ? result.handle : null,

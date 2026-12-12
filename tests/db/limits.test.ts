@@ -39,14 +39,17 @@ describe("回数の上限", () => {
       expect(rows[0].r).toEqual({ nickname: null, handle: null });
     }));
 
-  it("名前を作る・変えるは1時間に20回まで", () =>
+  it("名前を作る・変えるは10分に10回まで", () =>
     db.tx(async () => {
       const a = await db.newUser();
       await db.createName(a, "しおり", "shiori_0");
-      for (let i = 1; i < 20; i++) expect(await db.saveName(a, "しおり", `shiori_${i}`)).toBeNull();
+      for (let i = 1; i < 10; i++) expect(await db.saveName(a, "しおり", `shiori_${i}`)).toBeNull();
       expect((await db.refused(a, "select public.save_name('しおり', 'shiori_x')")).code).toBe("PT429");
       const { rows } = await db.query("select handle from public.profiles where user_id = $1", [a.id]);
-      expect(rows[0].handle).toBe("shiori_19");
+      expect(rows[0].handle).toBe("shiori_9");
+      // 10分たてば、また変えられる
+      await db.query("update private.rate_counts set window_start = now() - interval '11 minutes' where user_id = $1", [a.id]);
+      expect(await db.saveName(a, "しおり", "shiori_x")).toBeNull();
     }));
 
   it("断られた保存も数える（保存を使って、ID が使われているかを数の上限なしに調べられない）", () =>
@@ -54,7 +57,7 @@ describe("回数の上限", () => {
       const a = await db.newUser();
       const b = await db.newUser();
       await db.createName(b, "ふみ", "taken_one");
-      for (let i = 0; i < 20; i++) expect(await db.saveName(a, "しおり", "taken_one")).toBe("handle_taken");
+      for (let i = 0; i < 10; i++) expect(await db.saveName(a, "しおり", "taken_one")).toBe("handle_taken");
       expect((await db.refused(a, "select public.save_name('しおり', 'free_one')")).code).toBe("PT429");
       const { rows } = await db.query("select count(*)::int as n from public.profiles where user_id = $1", [a.id]);
       expect(rows[0].n).toBe(0);

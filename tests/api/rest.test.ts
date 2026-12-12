@@ -78,11 +78,11 @@ describe.skipIf(!ready)("API に直に来た時", () => {
     for (const p of [a, b]) if (p) await admin(`/auth/v1/admin/users/${p.id}`, { method: "DELETE" });
   });
 
-  it("回数の上限：断られた保存も数え、1時間に20回を超えると 429（多すぎる）で断る", async () => {
+  it("回数の上限：断られた保存も数え、10分に10回を超えると 429（多すぎる）で断る", async () => {
     const c = await person();
     try {
       const body = JSON.stringify({ nickname: "しおり", handle: `a_${a.id.slice(0, 8)}` });
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 10; i++) {
         const taken = await call("/rest/v1/rpc/save_name", { method: "POST", token: c.token, body });
         expect(taken.status, `${i}: ${JSON.stringify(taken.json)}`).toBe(200);
         expect(taken.json).toEqual({ problem: "handle_taken" });

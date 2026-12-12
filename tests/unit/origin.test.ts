@@ -41,9 +41,9 @@ describe("ログインの戻り先の住所", () => {
     expect(appOrigin("", "https", { ...vercel, APP_HOSTS: ",," })).toBeNull();
   });
 
-  it("Vercel の上でも、照らす住所が1つも無い時は、形だけを見る（だれも入れなくならない）", () => {
-    expect(appOrigin("booktown.page", "https", { VERCEL: "1", VERCEL_URL: "", APP_HOSTS: " , " })).toBe("https://booktown.page");
-    expect(appOrigin("a b", "https", { VERCEL: "1" })).toBeNull();
+  it("Vercel の上で照らす住所が1つも無い時は、緩めずに使わない", () => {
+    expect(appOrigin("booktown.page", "https", { VERCEL: "1", VERCEL_URL: "", APP_HOSTS: " , " })).toBeNull();
+    expect(appOrigin("localhost:3100", "http", { VERCEL: "1" })).toBeNull();
   });
 
   it("住所の形でない物は、どこでも使わない", () => {

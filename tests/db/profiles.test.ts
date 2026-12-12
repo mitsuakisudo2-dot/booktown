@@ -413,6 +413,13 @@ describe("許しの形", () => {
     expect(rows[0].on).toBe(true);
   });
 
+  it("名前の表の決まりは「本人だけ読める」の1つだけ（直に書く決まりは残さない）", async () => {
+    const { rows } = await db.query<{ policyname: string; cmd: string }>(
+      "select policyname, cmd from pg_policies where schemaname = 'public' and tablename = 'profiles' order by policyname",
+    );
+    expect(rows).toEqual([{ policyname: "profiles_select_own", cmd: "SELECT" }]);
+  });
+
   it("入っていない人には、名前の表への許しが1つも無い", async () => {
     const { rows } = await db.query<{ n: number }>(
       `select count(*)::int as n from unnest(array['select','insert','update','delete','truncate','references','trigger']) p

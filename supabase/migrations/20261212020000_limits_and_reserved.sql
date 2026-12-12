@@ -36,7 +36,7 @@ begin
     -- サイコロの ID
     when 'roll' then max_hits := 30; per := interval '10 minutes';
     -- 名前を作る・変える（断られた保存も数える）
-    when 'save' then max_hits := 20; per := interval '1 hour';
+    when 'save' then max_hits := 10; per := interval '10 minutes';
     else raise exception using errcode = '22023', message = 'unknown_action';
   end case;
   if uid is null then
@@ -232,7 +232,10 @@ $$;
 
 -- ── だれが何をできるか ────────────────────────────────
 -- 名前の表に直に書く許しを外す（書くのは save_name から）。読むのは前のまま本人だけ。
+-- 直に書く時の決まりも消す（許しを戻した時に、黙って書けるようにならないように）。
 revoke insert, update on table public.profiles from authenticated;
+drop policy profiles_insert_own on public.profiles;
+drop policy profiles_update_own on public.profiles;
 
 revoke all on function
   private.take_turn(text),

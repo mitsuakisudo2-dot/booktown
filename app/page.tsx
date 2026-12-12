@@ -9,6 +9,9 @@ import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
 // アプリの中の画面（; wv) は Android のアプリの中の画面の印）
 const IN_APP = /(\bLine\/|FBAN|FBAV|Instagram|Twitter|KAKAOTALK|MicroMessenger|BytedanceWebview|musical_ly|; wv\))/;
 const IN_LINE = /\bLine\//;
+// iPhone のアプリの中の画面（Gmail・Slack など）は、Safari の版の印（Safari/数字）が無い
+const IOS_WEBVIEW = /\b(iPhone|iPad|iPod)\b/;
+const SAFARI_VERSION = /\bSafari\/\d/;
 
 export default async function EntryPage({
   searchParams,
@@ -22,7 +25,7 @@ export default async function EntryPage({
   const { e } = await searchParams;
   // LINE などのアプリの中の画面では、Google がログインを断る（Google の決まり）。先に知らせる
   const userAgent = (await headers()).get("user-agent") ?? "";
-  const inApp = IN_APP.test(userAgent);
+  const inApp = IN_APP.test(userAgent) || (IOS_WEBVIEW.test(userAgent) && !SAFARI_VERSION.test(userAgent));
   // LINE は、住所に openExternalBrowser=1 を付けると、外のブラウザで開く（LINE の公式の決まり）
   const inLine = IN_LINE.test(userAgent);
 

@@ -376,6 +376,31 @@ test("打っている途中の確かめが回数の上限に当たっても、�
   await expect(page).toHaveURL(/\/me$/);
 });
 
+test("打っている途中の確かめを止めていた間が明けたら、今の欄の中身でもう一度確かめる", async ({ page, request }) => {
+  await page.clock.install();
+  await signIn(page);
+  await request.get(`${MOCK}/__mock/limit?on=check`);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await page.clock.fastForward(1000);
+  await page.waitForTimeout(500);
+  await expect(page.getByText("この ID は使われています")).toHaveCount(0);
+  await request.get(`${MOCK}/__mock/limit?on=0`);
+  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+});
+
+test("iPhone のアプリの中の画面（Safari の版の印が無い）でも知らせる", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
+  await context.close();
+});
+
 test("前からの ID が、あとで使えない言葉になっていても、呼び名だけ変えられる", async ({ page, request }) => {
   await request.get(`${MOCK}/__mock/seed?nickname=${encodeURIComponent("しおり")}&handle=settings`);
   await signIn(page);

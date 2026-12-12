@@ -59,6 +59,8 @@ export default function NameForm({
   const [saving, startSaving] = useTransition();
   const composing = useRef(false);
   const checksPausedUntil = useRef(0);
+  // 止めていた間が明けたら、今の欄の中身でもう一度聞く
+  const [resumed, setResumed] = useState(0);
   const router = useRouter();
 
   const cleaned = cleanNickname(nickname);
@@ -99,7 +101,10 @@ export default function NameForm({
       if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
-        else if (result.error === "too_many") checksPausedUntil.current = Date.now() + CHECK_PAUSE_MS;
+        else if (result.error === "too_many") {
+          checksPausedUntil.current = Date.now() + CHECK_PAUSE_MS;
+          setTimeout(() => setResumed((n) => n + 1), CHECK_PAUSE_MS + 50);
+        }
         return;
       }
       setChecked({ nickname: cleaned, handle, problems: result });
@@ -108,7 +113,7 @@ export default function NameForm({
       stale = true;
       clearTimeout(timer);
     };
-  }, [cleaned, handle, router]);
+  }, [cleaned, handle, router, resumed]);
 
   function onRollNickname() {
     const next = rollNickname(cryptoRandom);
