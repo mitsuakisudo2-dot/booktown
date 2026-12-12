@@ -8,6 +8,16 @@ const PUBLIC_KEY = process.env.SUPABASE_PUBLIC_KEY ?? "";
 const ADMIN_KEY = process.env.SUPABASE_ADMIN_KEY ?? "";
 const ready = Boolean(API && PUBLIC_KEY && ADMIN_KEY);
 
+// 人を作って消すので、手元の Supabase にしか繋がない
+if (ready && !["127.0.0.1", "localhost"].includes(new URL(API).hostname)) {
+  throw new Error("API の確かめは、手元の Supabase にだけ繋ぎます");
+}
+
+// GitHub の確かめでは、値が無くても黙って飛ばさず、落とす
+it.runIf(Boolean(process.env.CI))("GitHub の確かめでは、手元の Supabase の値が渡っている", () => {
+  expect(ready).toBe(true);
+});
+
 type Person = { id: string; token: string; email: string };
 
 async function call(path: string, init: RequestInit & { token?: string; key?: string } = {}) {

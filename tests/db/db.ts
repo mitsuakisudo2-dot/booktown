@@ -5,6 +5,11 @@ import pg from "pg";
 
 export const DATABASE_URL = process.env.DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 
+// 人を足したり守りを試したりするので、手元の置き場にしか繋がない
+if (!["127.0.0.1", "localhost"].includes(new URL(DATABASE_URL).hostname)) {
+  throw new Error("表の確かめは、手元の置き場にだけ繋ぎます");
+}
+
 export type Who = { id: string } | "anon";
 
 export class Db {

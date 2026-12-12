@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { handleCandidates } from "@/lib/names/dice";
 import { isProblem, type Problem, type Problems } from "@/lib/names/rules";
+import { logFailure } from "@/lib/log";
 import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
 
 // 画面から呼ぶサーバーの処理。どれも最初に「だれが入っているか」を確かめ直す。
@@ -13,7 +14,18 @@ import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
 const LIMIT = 200;
 
 function text(value: unknown): string {
-  return typeof value === "string" ? value.slice(0, LIMIT) : "";
+  // 字の途中（絵文字などの2つで1字の所）で切らないよう、字の単位で数えて切る
+  return typeof value === "string" ? Array.from(value.slice(0, LIMIT * 2)).slice(0, LIMIT).join("") : "";
+}
+
+type Client = Awaited<ReturnType<typeof createClient>>;
+
+/** だれが入っているか。Supabase に届かない時は undefined（記録に種類だけ残す） */
+function whoIsIn(supabase: Client, where: string) {
+  return currentUser(supabase).catch((e: unknown) => {
+    logFailure(`${where}.user`, e);
+    return undefined;
+  });
 }
 
 async function requestOrigin(): Promise<string> {
@@ -34,7 +46,10 @@ export async function signInWithGoogle(): Promise<void> {
       queryParams: { prompt: "select_account" },
     },
   });
-  if (error || !data.url) redirect("/?e=failed");
+  if (error || !data.url) {
+    logFailure("signIn", error);
+    redirect("/?e=failed");
+  }
   redirect(data.url);
 }
 
@@ -50,14 +65,17 @@ type CheckResult = Problems | { error: "signed_out" | "failed" };
 /** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む） */
 export async function checkName(nickname: unknown, handle: unknown): Promise<CheckResult> {
   const supabase = await createClient();
-  const user = await currentUser(supabase).catch(() => undefined);
+  const user = await whoIsIn(supabase, "checkName");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
   const { data, error } = await supabase.rpc("check_name", {
     nickname: text(nickname),
     handle: text(handle),
   });
-  if (error || typeof data !== "object" || data === null) return { error: "failed" };
+  if (error || typeof data !== "object" || data === null) {
+    logFailure("checkName", error);
+    return { error: "failed" };
+  }
   const result = data as Record<string, unknown>;
   return {
     nickname: isProblem(result.nickname) ? result.nickname : null,
@@ -68,16 +86,20 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
 /** サイコロの ID。呼び名をサイコロで作った直後なら、その読みを先に試す。空いている物だけを返す */
 export async function rollHandle(reading: unknown): Promise<{ handle: string } | { error: "signed_out" | "failed" }> {
   const supabase = await createClient();
-  const user = await currentUser(supabase).catch(() => undefined);
+  const user = await whoIsIn(supabase, "rollHandle");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
   const random = () => randomInt(0, 1_000_000) / 1_000_000;
   const candidates = handleCandidates(typeof reading === "string" ? reading : null, random);
   for (const handle of candidates) {
     const { data, error } = await supabase.rpc("check_name", { nickname: "", handle });
-    if (error) return { error: "failed" };
+    if (error) {
+      logFailure("rollHandle", error);
+      return { error: "failed" };
+    }
     if ((data as Record<string, unknown> | null)?.handle === null) return { handle };
   }
+  logFailure("rollHandle.noFreeHandle");
   return { error: "failed" };
 }
 
@@ -86,16 +108,20 @@ type SaveResult = { problems: Problems } | { error: "signed_out" | "failed" };
 /** 名前を保存する。初めてなら作り、あれば直す。うまくいけば「わたし」へ */
 export async function saveName(nickname: unknown, handle: unknown): Promise<SaveResult> {
   const supabase = await createClient();
-  const user = await currentUser(supabase).catch(() => undefined);
+  const user = await whoIsIn(supabase, "saveName");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
 
   const values = { nickname: text(nickname), handle: text(handle) };
-  const existing = await myProfile(supabase, user).catch(() => undefined);
+  const existing = await myProfile(supabase, user).catch((e: unknown) => {
+    logFailure("saveName.profile", e);
+    return undefined;
+  });
   if (existing === undefined) return { error: "failed" };
-  const { error } = existing
-    ? await supabase.from("profiles").update(values).eq("user_id", user.id)
-    : await supabase.from("profiles").insert(values);
+  // 直した行を返してもらい、1行も直らなかった時を「できた」と見ない
+  const { data, error } = existing
+    ? await supabase.from("profiles").update(values).eq("user_id", user.id).select("user_id")
+    : await supabase.from("profiles").insert(values).select("user_id");
 
   if (error) {
     // ほかの画面で先に作り終えていた時は、そのまま「わたし」へ
@@ -105,6 +131,11 @@ export async function saveName(nickname: unknown, handle: unknown): Promise<Save
       const isNickname = problem.startsWith("nickname_");
       return { problems: { nickname: isNickname ? problem : null, handle: isNickname ? null : problem } };
     }
+    logFailure("saveName", error);
+    return { error: "failed" };
+  }
+  if (!data || data.length !== 1) {
+    logFailure("saveName.noRow");
     return { error: "failed" };
   }
   redirect("/me");

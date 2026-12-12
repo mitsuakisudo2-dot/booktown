@@ -302,3 +302,29 @@ test("画面を開く時に Supabase に届かなければ、入口へ戻さず�
   // 失敗の知らせは画面のコンソールにも出るので、この確かめでは見張りから外す
   (page as Page & { problems: string[] }).problems.length = 0;
 });
+
+test("読み込みの失敗が続いても、ログアウトして入口へ出られる", async ({ page, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await request.get(`${MOCK}/__mock/down?on=1`);
+  await page.goto("/me");
+  await expect(page.getByText("うまく読み込めませんでした")).toBeVisible();
+  await page.getByRole("button", { name: "ログアウトして入口へ" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
+  const cookies = await page.context().cookies();
+  expect(cookies.filter((c) => c.name.startsWith("sb-"))).toEqual([]);
+  (page as Page & { problems: string[] }).problems.length = 0;
+});
+
+test("名前を作る途中でログインが切れたら、入口で知らせる", async ({ page, request }) => {
+  await signIn(page);
+  await expect(page).toHaveURL(/\/name$/);
+  // 見せかけの Supabase の中のログインを全部消して、印を効かなくする
+  await request.get(`${MOCK}/__mock/reset`);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await expect(page).toHaveURL(/\/\?e=expired$/);
+  await expect(page.getByText("ログインが切れました。もう一度入ってください")).toBeVisible();
+  (page as Page & { problems: string[] }).problems.length = 0;
+});

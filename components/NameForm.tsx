@@ -92,7 +92,7 @@ export default function NameForm({
       const result = await checkName(cleaned, handle).catch(() => null);
       if (stale || !result) return;
       if ("error" in result) {
-        if (result.error === "signed_out") router.replace("/");
+        if (result.error === "signed_out") router.replace("/?e=expired");
         return;
       }
       setChecked({ nickname: cleaned, handle, problems: result });
@@ -117,7 +117,7 @@ export default function NameForm({
       const reading = rolled && rolled.nickname === nickname ? rolled.reading : null;
       const result = await rollHandle(reading).catch(() => ({ error: "failed" as const }));
       if ("error" in result) {
-        if (result.error === "signed_out") router.replace("/");
+        if (result.error === "signed_out") router.replace("/?e=expired");
         else setFailure(true);
         return;
       }
@@ -143,7 +143,7 @@ export default function NameForm({
       }
       if (!result) return;
       if ("error" in result) {
-        if (result.error === "signed_out") router.replace("/");
+        if (result.error === "signed_out") router.replace("/?e=expired");
         else setFailure(true);
         return;
       }

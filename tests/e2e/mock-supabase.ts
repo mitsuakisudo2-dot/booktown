@@ -101,7 +101,14 @@ function problems(nickname: string, handle: string, selfId: string) {
   return { n, h, nicknameP, handleP };
 }
 
-function writeProfile(res: ServerResponse, userId: string, input: Record<string, unknown>, isNew: boolean) {
+// 本物と同じく、select が付いていれば書いた行を返す
+function writeProfile(
+  res: ServerResponse,
+  userId: string,
+  input: Record<string, unknown>,
+  isNew: boolean,
+  represent: boolean,
+) {
   const { n, h, nicknameP, handleP } = problems(String(input.nickname ?? ""), String(input.handle ?? ""), userId);
   const p = nicknameP ?? (handleP === "handle_taken" ? null : handleP);
   if (p) return send(res, 400, { code: "23514", message: p, details: null, hint: null });
@@ -117,6 +124,7 @@ function writeProfile(res: ServerResponse, userId: string, input: Record<string,
     return send(res, 409, { code: "23505", message: 'duplicate key value violates unique constraint "profiles_pkey"' });
   }
   profiles.set(userId, { user_id: userId, nickname: n, handle: h });
+  if (represent) return send(res, isNew ? 201 : 200, [{ user_id: userId }]);
   return send(res, isNew ? 201 : 204);
 }
 
@@ -200,10 +208,15 @@ const server = createServer(async (req, res) => {
         const rows = p && (!filter || filter === `eq.${who.userId}`) ? [{ nickname: p.nickname, handle: p.handle }] : [];
         return send(res, 200, rows);
       }
-      if (path === "/rest/v1/profiles" && req.method === "POST") return writeProfile(res, who.userId, await body(req), true);
+      const represent = url.searchParams.has("select");
+      if (path === "/rest/v1/profiles" && req.method === "POST") {
+        return writeProfile(res, who.userId, await body(req), true, represent);
+      }
       if (path === "/rest/v1/profiles" && req.method === "PATCH") {
-        if (!profiles.has(who.userId) || url.searchParams.get("user_id") !== `eq.${who.userId}`) return send(res, 204);
-        return writeProfile(res, who.userId, await body(req), false);
+        if (!profiles.has(who.userId) || url.searchParams.get("user_id") !== `eq.${who.userId}`) {
+          return represent ? send(res, 200, []) : send(res, 204);
+        }
+        return writeProfile(res, who.userId, await body(req), false, represent);
       }
       if (path === "/rest/v1/rpc/check_name" && req.method === "POST") {
         const input = await body(req);

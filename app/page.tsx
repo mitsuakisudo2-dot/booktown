@@ -42,6 +42,11 @@ export default async function EntryPage({
           うまく入れませんでした。<wbr />もう一度お試しください
         </p>
       )}
+      {e === "expired" && (
+        <p className="error" role="alert">
+          ログインが切れました。<wbr />もう一度入ってください
+        </p>
+      )}
     </main>
   );
 }
