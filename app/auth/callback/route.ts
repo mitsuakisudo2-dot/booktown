@@ -7,7 +7,12 @@ import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const to = (path: string) => NextResponse.redirect(new URL(path, request.nextUrl.origin));
+  // ログインの印を付ける返事なので、途中のどこにも保存させない
+  const to = (path: string) => {
+    const response = NextResponse.redirect(new URL(path, request.nextUrl.origin));
+    response.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate");
+    return response;
+  };
 
   if (params.get("error_code") === "signup_disabled") return to("/?e=invite");
   if (params.has("error")) {

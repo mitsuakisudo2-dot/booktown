@@ -393,20 +393,18 @@ describe("場面8 運営になりすませない", () => {
 });
 
 describe("サイコロの言葉", () => {
+  // 256通りを試すので、回数を数えない管理の立場で、決まりだけを見る
   it("すべての組み合わせが、置き場の側の決まりも通る", () =>
     db.tx(async () => {
-      const a = await db.newUser();
-      await db.as(a, async () => {
-        for (const m of MOODS) {
-          for (const b of BOOKS) {
-            const { rows } = await db.query<{ r: unknown }>("select public.check_name($1, $2) as r", [
-              m.word + b.word,
-              `${m.reading}_${b.reading}`,
-            ]);
-            expect(rows[0].r, m.word + b.word).toEqual({ nickname: null, handle: null });
-          }
+      for (const m of MOODS) {
+        for (const b of BOOKS) {
+          const { rows } = await db.query<{ r: unknown }>("select public.check_name($1, $2) as r", [
+            m.word + b.word,
+            `${m.reading}_${b.reading}`,
+          ]);
+          expect(rows[0].r, m.word + b.word).toEqual({ nickname: null, handle: null });
         }
-      });
+      }
     }));
 });
 

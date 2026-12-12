@@ -23,6 +23,7 @@ export type Problem =
   | "handle_short"
   | "handle_long"
   | "handle_reserved"
+  | "handle_system"
   | "handle_taken";
 
 export type Problems = { nickname: Problem | null; handle: Problem | null };
@@ -35,6 +36,7 @@ export const PROBLEMS: readonly Problem[] = [
   "handle_short",
   "handle_long",
   "handle_reserved",
+  "handle_system",
   "handle_taken",
 ];
 
@@ -46,6 +48,7 @@ export const MESSAGES: Record<Problem, string> = {
   handle_short: `ID は${HANDLE_MIN}字以上です`,
   handle_long: `ID は${HANDLE_MAX}字までです`,
   handle_reserved: "運営と見分けにくい言葉は使えません",
+  handle_system: "アプリで使う言葉なので選べません",
   handle_taken: "この ID は使われています",
 };
 

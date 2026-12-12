@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { handleCandidates } from "@/lib/names/dice";
 import { isProblem, type Problem, type Problems } from "@/lib/names/rules";
 import { logFailure } from "@/lib/log";
+import { appOrigin } from "@/lib/origin";
 import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
 
 // 画面から呼ぶサーバーの処理。どれも最初に「だれが入っているか」を確かめ直す。
@@ -28,20 +29,23 @@ function whoIsIn(supabase: Client, where: string) {
   });
 }
 
-async function requestOrigin(): Promise<string> {
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
-  const proto = h.get("x-forwarded-proto") === "https" ? "https" : "http";
-  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) throw new Error("住所が読めません");
-  return `${proto}://${host}`;
+/** 回数の上限に当たった時の印（データの置き場が返す） */
+function tooMany(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "PT429";
 }
 
 export async function signInWithGoogle(): Promise<void> {
+  const h = await headers();
+  const origin = appOrigin(h.get("x-forwarded-host") ?? h.get("host"), h.get("x-forwarded-proto"), process.env);
+  if (!origin) {
+    logFailure("signIn.origin");
+    redirect("/?e=failed");
+  }
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {
-      redirectTo: `${await requestOrigin()}/auth/callback`,
+      redirectTo: `${origin}/auth/callback`,
       // 前に選んだ Google アカウントで勝手に進まず、毎回選べるようにする
       queryParams: { prompt: "select_account" },
     },
@@ -60,7 +64,8 @@ export async function signOut(): Promise<void> {
   redirect("/");
 }
 
-type CheckResult = Problems | { error: "signed_out" | "failed" };
+type Failure = { error: "signed_out" | "failed" | "too_many" };
+type CheckResult = Problems | Failure;
 
 /** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む） */
 export async function checkName(nickname: unknown, handle: unknown): Promise<CheckResult> {
@@ -72,6 +77,7 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
     nickname: text(nickname),
     handle: text(handle),
   });
+  if (tooMany(error)) return { error: "too_many" };
   if (error || typeof data !== "object" || data === null) {
     logFailure("checkName", error);
     return { error: "failed" };
@@ -84,26 +90,26 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
 }
 
 /** サイコロの ID。呼び名をサイコロで作った直後なら、その読みを先に試す。空いている物だけを返す */
-export async function rollHandle(reading: unknown): Promise<{ handle: string } | { error: "signed_out" | "failed" }> {
+export async function rollHandle(reading: unknown): Promise<{ handle: string } | Failure> {
   const supabase = await createClient();
   const user = await whoIsIn(supabase, "rollHandle");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
   const random = () => randomInt(0, 1_000_000) / 1_000_000;
   const candidates = handleCandidates(typeof reading === "string" ? reading : null, random);
-  for (const handle of candidates) {
-    const { data, error } = await supabase.rpc("check_name", { nickname: "", handle });
-    if (error) {
-      logFailure("rollHandle", error);
-      return { error: "failed" };
-    }
-    if ((data as Record<string, unknown> | null)?.handle === null) return { handle };
+  // 候補をまとめて1回で聞く（1回と数える）
+  const { data, error } = await supabase.rpc("first_free_handle", { candidates });
+  if (tooMany(error)) return { error: "too_many" };
+  if (error) {
+    logFailure("rollHandle", error);
+    return { error: "failed" };
   }
+  if (typeof data === "string" && candidates.includes(data)) return { handle: data };
   logFailure("rollHandle.noFreeHandle");
   return { error: "failed" };
 }
 
-type SaveResult = { problems: Problems } | { error: "signed_out" | "failed" };
+type SaveResult = { problems: Problems } | Failure;
 
 /** 名前を保存する。初めてなら作り、あれば直す。うまくいけば「わたし」へ */
 export async function saveName(nickname: unknown, handle: unknown): Promise<SaveResult> {
@@ -123,6 +129,7 @@ export async function saveName(nickname: unknown, handle: unknown): Promise<Save
     ? await supabase.from("profiles").update(values).eq("user_id", user.id).select("user_id")
     : await supabase.from("profiles").insert(values).select("user_id");
 
+  if (tooMany(error)) return { error: "too_many" };
   if (error) {
     // ほかの画面で先に作り終えていた時は、そのまま「わたし」へ
     if (error.code === "23505" && error.message?.includes("profiles_pkey")) redirect("/me");

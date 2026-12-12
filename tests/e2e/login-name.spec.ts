@@ -328,3 +328,80 @@ test("名前を作る途中でログインが切れたら、入口で知らせ�
   await expect(page.getByText("ログインが切れました。もう一度入ってください")).toBeVisible();
   (page as Page & { problems: string[] }).problems.length = 0;
 });
+
+test("場面8 アプリの住所とぶつかる ID は、その場で知らせる", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("Settings");
+  await expect(page.getByText("アプリで使う言葉なので選べません")).toBeVisible();
+  await expect(page.getByRole("button", { name: "はじめる" })).toBeDisabled();
+});
+
+test("回数の上限に当たったら、少し止めている事を知らせ、打った字は残す", async ({ page, request }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await request.get(`${MOCK}/__mock/limit?on=1`);
+  await page.getByRole("button", { name: "ID をサイコロで決める" }).click();
+  await expect(page.getByText("続けて何度も試したので、少し止めています。しばらくしてからお試しください")).toBeVisible();
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByText("続けて何度も試したので、少し止めています。しばらくしてからお試しください")).toBeVisible();
+  await expect(page).toHaveURL(/\/name$/);
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("tsukiyo_shiori");
+
+  await request.get(`${MOCK}/__mock/limit?on=0`);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  // 429 の返事はブラウザのコンソールにも出ないが、念のため見張りを空にする
+  (page as Page & { problems: string[] }).problems.length = 0;
+});
+
+test("Google から戻る所の返事は、途中で保存させない", async ({ request }) => {
+  const res = await request.get("/auth/callback?code=wrong", { maxRedirects: 0 });
+  expect(res.status()).toBe(307);
+  expect(res.headers()["cache-control"]).toContain("no-store");
+});
+
+test("LINE などのアプリの中の画面で開いたら、Safari や Chrome で開くよう知らせる", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.20.0",
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
+  await context.close();
+});
+
+test("ふつうのブラウザでは、アプリの中の画面の知らせを出さない", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
+  await expect(page.getByText("アプリの中の画面では")).toHaveCount(0);
+});
+
+test("拡大して狭くなった時（幅 280）も、どの画面も横にはみ出さない", async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 640 });
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth);
+  for (const path of ["/", "/?e=invite", "/?e=failed", "/?e=expired", "/nowhere"]) {
+    await page.goto(path);
+    expect(await wide(), path).toBeLessThanOrEqual(280);
+  }
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+  expect(await wide(), "/name").toBeLessThanOrEqual(280);
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  expect(await wide(), "/me").toBeLessThanOrEqual(280);
+  await page.goto("/me/edit");
+  expect(await wide(), "/me/edit").toBeLessThanOrEqual(280);
+  // 見つからないページの 404 はコンソールにも出るので外す
+  const problems = (page as Page & { problems: string[] }).problems;
+  const rest = problems.filter((p) => !p.includes("status of 404"));
+  problems.length = 0;
+  problems.push(...rest);
+});
+

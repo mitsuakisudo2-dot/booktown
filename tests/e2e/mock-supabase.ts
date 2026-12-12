@@ -19,6 +19,8 @@ const sessions = new Map<string, { userId: string; refresh: string }>();
 let nextLogin: "invited" | "stranger" = "invited";
 // true の間は、Supabase が落ちているふりをする（ログインと表の返事を 500 にする）
 let down = false;
+// true の間は、回数の上限に当たったふりをする（確かめと書き込みを 429 にする）
+let limited = false;
 let invitedUser: User;
 
 function reset() {
@@ -28,6 +30,7 @@ function reset() {
   sessions.clear();
   nextLogin = "invited";
   down = false;
+  limited = false;
   invitedUser = { id: randomUUID(), email: "reader@example.com", invited: true };
   users.set(invitedUser.id, invitedUser);
   // ほかの人がすでに使っている ID
@@ -91,12 +94,14 @@ function send(res: ServerResponse, status: number, data?: unknown) {
 }
 
 const OFFICIAL = /(booktown|ブックタウン|ぶっくたうん|運営|公式|スタッフ|admin|official|staff)/i;
+// 本物の一覧の一部（画面の確かめに要る分だけ）
+const SYSTEM = new Set(["settings", "login", "api", "search"]);
 
 function problems(nickname: string, handle: string, selfId: string) {
   const n = cleanNickname(nickname);
   const h = handle.normalize("NFKC").toLowerCase();
   const nicknameP = nicknameProblem(n) ?? (OFFICIAL.test(n) ? "nickname_reserved" : null);
-  let handleP = handleProblem(h) ?? (OFFICIAL.test(h) ? "handle_reserved" : null);
+  let handleP = handleProblem(h) ?? (OFFICIAL.test(h) ? "handle_reserved" : SYSTEM.has(h) ? "handle_system" : null);
   if (!handleP && [...profiles.values()].some((p) => p.handle === h && p.user_id !== selfId)) handleP = "handle_taken";
   return { n, h, nicknameP, handleP };
 }
@@ -139,6 +144,10 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/__mock/next-login") {
       nextLogin = url.searchParams.get("as") === "stranger" ? "stranger" : "invited";
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/__mock/limit") {
+      limited = url.searchParams.get("on") === "1";
       return send(res, 200, { ok: true });
     }
     if (path === "/__mock/down") {
@@ -208,6 +217,9 @@ const server = createServer(async (req, res) => {
         const rows = p && (!filter || filter === `eq.${who.userId}`) ? [{ nickname: p.nickname, handle: p.handle }] : [];
         return send(res, 200, rows);
       }
+      if (limited && (path.startsWith("/rest/v1/rpc/") || req.method !== "GET")) {
+        return send(res, 429, { code: "PT429", message: "too_many", details: null, hint: null });
+      }
       const represent = url.searchParams.has("select");
       if (path === "/rest/v1/profiles" && req.method === "POST") {
         return writeProfile(res, who.userId, await body(req), true, represent);
@@ -222,6 +234,13 @@ const server = createServer(async (req, res) => {
         const input = await body(req);
         const { nicknameP, handleP } = problems(String(input.nickname ?? ""), String(input.handle ?? ""), who.userId);
         return send(res, 200, { nickname: nicknameP, handle: handleP });
+      }
+      if (path === "/rest/v1/rpc/first_free_handle" && req.method === "POST") {
+        const input = await body(req);
+        const candidates = Array.isArray(input.candidates) ? input.candidates.map(String) : [];
+        if (candidates.length > 10) return send(res, 200, null);
+        const free = candidates.find((c: string) => problems("x", c, who.userId).handleP === null) ?? null;
+        return send(res, 200, free);
       }
     }
     send(res, 404, { message: "not found" });

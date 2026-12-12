@@ -49,7 +49,8 @@ export default function NameForm({
   const [handle, setHandle] = useState(initial?.handle ?? "");
   const [checked, setChecked] = useState<Checked | null>(null);
   const [rolled, setRolled] = useState<Rolled | null>(null);
-  const [failure, setFailure] = useState(false);
+  // 失敗の知らせ：うまくいかなかった時と、回数が多すぎる時で言葉を変える
+  const [failure, setFailure] = useState<null | "failed" | "too_many">(null);
   const [rollingHandle, setRollingHandle] = useState(false);
   const [settledHandle, setSettledHandle] = useState(initial?.handle ?? "");
   const [saving, startSaving] = useTransition();
@@ -93,6 +94,7 @@ export default function NameForm({
       if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
+        else if (result.error === "too_many") setFailure("too_many");
         return;
       }
       setChecked({ nickname: cleaned, handle, problems: result });
@@ -107,18 +109,18 @@ export default function NameForm({
     const next = rollNickname(cryptoRandom);
     setNickname(next.nickname);
     setRolled(next);
-    setFailure(false);
+    setFailure(null);
   }
 
   async function onRollHandle() {
     setRollingHandle(true);
-    setFailure(false);
+    setFailure(null);
     try {
       const reading = rolled && rolled.nickname === nickname ? rolled.reading : null;
       const result = await rollHandle(reading).catch(() => ({ error: "failed" as const }));
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
-        else setFailure(true);
+        else setFailure(result.error);
         return;
       }
       setHandle(result.handle);
@@ -130,7 +132,7 @@ export default function NameForm({
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
-    setFailure(false);
+    setFailure(null);
     startSaving(async () => {
       let result: Awaited<ReturnType<typeof saveName>> | undefined;
       try {
@@ -138,13 +140,13 @@ export default function NameForm({
       } catch (e) {
         // 「わたし」へ移る合図は、そのまま Next に渡す
         if (e && typeof e === "object" && "digest" in e && String(e.digest).startsWith("NEXT_REDIRECT")) throw e;
-        setFailure(true);
+        setFailure("failed");
         return;
       }
       if (!result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
-        else setFailure(true);
+        else setFailure(result.error);
         return;
       }
       setChecked({ nickname: cleaned, handle, problems: result.problems });
@@ -171,7 +173,7 @@ export default function NameForm({
             value={nickname}
             onChange={(e) => {
               setNickname(e.target.value);
-              setFailure(false);
+              setFailure(null);
             }}
             autoComplete="off"
             enterKeyHint="next"
@@ -203,7 +205,7 @@ export default function NameForm({
             onChange={(e) => {
               const value = e.target.value;
               setHandle(composing.current ? value : normalizeHandle(value));
-              setFailure(false);
+              setFailure(null);
             }}
             onCompositionStart={() => {
               composing.current = true;
@@ -242,7 +244,19 @@ export default function NameForm({
         </button>
         {failure ? (
           <p className="reason error" role="alert">
-            うまくいきませんでした。<wbr />もう一度お試しください
+            {failure === "too_many" ? (
+              <>
+                続けて何度も試したので、少し止めています。
+                <wbr />
+                しばらくしてからお試しください
+              </>
+            ) : (
+              <>
+                うまくいきませんでした。
+                <wbr />
+                もう一度お試しください
+              </>
+            )}
           </p>
         ) : (
           reason && <p className="reason">{reason}</p>

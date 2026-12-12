@@ -77,6 +77,38 @@ describe.skipIf(!ready)("API に直に来た時", () => {
     for (const p of [a, b]) if (p) await admin(`/auth/v1/admin/users/${p.id}`, { method: "DELETE" });
   });
 
+  it("回数の上限：打っている途中の確かめは60回まで。61回目は 429（多すぎる）で断る", async () => {
+    const c = await person();
+    try {
+      const body = JSON.stringify({ nickname: "しおり", handle: "abc" });
+      for (let i = 0; i < 60; i++) {
+        const ok = await call("/rest/v1/rpc/check_name", { method: "POST", token: c.token, body });
+        expect(ok.status, `${i}: ${JSON.stringify(ok.json)}`).toBe(200);
+      }
+      const over = await call("/rest/v1/rpc/check_name", { method: "POST", token: c.token, body });
+      expect(over.status).toBe(429);
+      expect(over.json.code).toBe("PT429");
+    } finally {
+      await admin(`/auth/v1/admin/users/${c.id}`, { method: "DELETE" });
+    }
+  });
+
+  it("サイコロの ID は、候補から空いている物を1つだけ返す。入っていない人は聞けない", async () => {
+    const taken = `a_${a.id.slice(0, 8)}`;
+    const res = await call("/rest/v1/rpc/first_free_handle", {
+      method: "POST",
+      token: b.token,
+      body: JSON.stringify({ candidates: [taken, "settings", "free_api_one"] }),
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toBe("free_api_one");
+    const anon = await call("/rest/v1/rpc/first_free_handle", {
+      method: "POST",
+      body: JSON.stringify({ candidates: ["free_api_one"] }),
+    });
+    expect(anon.status).toBeGreaterThanOrEqual(400);
+  });
+
   it("場面5 新しい人は自分でアカウントを作れない", async () => {
     const res = await call("/auth/v1/signup", {
       method: "POST",
