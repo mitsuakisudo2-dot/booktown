@@ -42,8 +42,30 @@ export default async function EntryPage({
   return (
     <main className="entry">
       <h1 className="brand">BookTown</h1>
+      {/* 押す前に読めるよう、ボタンより上に置く。言葉の途中で折れないよう、空白は折らない空白にし、読点と句点の後で折る */}
+      {inApp && (
+        <p className="reason" role="note">
+          {inLine ? (
+            <>
+              LINE の中の画面では、<wbr />Google&nbsp;で入れない事があります
+            </>
+          ) : (
+            <>
+              アプリの中の画面では、<wbr />Google&nbsp;で入れない事があります。<wbr />Safari&nbsp;や&nbsp;Chrome&nbsp;で開いてください
+            </>
+          )}
+        </p>
+      )}
+      {inLine && (
+        // LINE が住所の印を見るのは、ページを読み込み直した時だけなので、ふつうのリンクにする。
+        // LINE の中では、こちらの方が入れる見込みが高いので、主なボタンにする
+        // eslint-disable-next-line @next/next/no-html-link-for-pages
+        <a className="btn fill" href="/?openExternalBrowser=1">
+          Safari や Chrome で開く
+        </a>
+      )}
       <form action={signInWithGoogle}>
-        <button className="btn fill" type="submit">
+        <button className={inLine ? "btn" : "btn fill"} type="submit">
           Google で入る
         </button>
       </form>
@@ -51,18 +73,6 @@ export default async function EntryPage({
         <p className="error" role="alert">
           うまく入れませんでした。<wbr />もう一度お試しください
         </p>
-      )}
-      {inApp && (
-        <p className="reason" role="note">
-          アプリの中の画面では、Google で入れない事があります。<wbr />Safari や Chrome で開いてください
-        </p>
-      )}
-      {inLine && (
-        // LINE が住所の印を見るのは、ページを読み込み直した時だけなので、ふつうのリンクにする
-        // eslint-disable-next-line @next/next/no-html-link-for-pages
-        <a className="btn" href="/?openExternalBrowser=1">
-          Safari や Chrome で開く
-        </a>
       )}
       {e === "expired" && (
         <p className="error" role="alert">

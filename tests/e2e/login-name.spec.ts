@@ -402,9 +402,12 @@ test("LINE などのアプリの中の画面で開いたら、Safari や Chrome 
   });
   const page = await context.newPage();
   await page.goto("/");
-  await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
-  // LINE では、外のブラウザで開く印を付けた住所へのリンクを出す
-  await expect(page.getByRole("link", { name: "Safari や Chrome で開く" })).toHaveAttribute("href", "/?openExternalBrowser=1");
+  await expect(page.getByText("LINE の中の画面では、Google で入れない事があります")).toBeVisible();
+  // LINE では、外のブラウザで開く印を付けた住所へのリンクを、Google のボタンより上に出す
+  const open = page.getByRole("link", { name: "Safari や Chrome で開く" });
+  await expect(open).toHaveAttribute("href", "/?openExternalBrowser=1");
+  const google = page.getByRole("button", { name: "Google で入る" });
+  expect((await open.boundingBox())!.y).toBeLessThan((await google.boundingBox())!.y);
   await context.close();
 });
 
