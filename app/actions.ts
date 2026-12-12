@@ -4,10 +4,10 @@ import { randomInt } from "node:crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { handleCandidates } from "@/lib/names/dice";
-import { isProblem, type Problem, type Problems } from "@/lib/names/rules";
+import { isProblem, type Problems } from "@/lib/names/rules";
 import { logFailure } from "@/lib/log";
 import { appOrigin } from "@/lib/origin";
-import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
+import { createClient, currentUser } from "@/lib/supabase/server";
 
 // 画面から呼ぶサーバーの処理。どれも最初に「だれが入っているか」を確かめ直す。
 // 届いた値は信じず、字の種類と長さを見てから使う。
@@ -77,7 +77,10 @@ export async function checkName(nickname: unknown, handle: unknown): Promise<Che
     nickname: text(nickname),
     handle: text(handle),
   });
-  if (tooMany(error)) return { error: "too_many" };
+  if (tooMany(error)) {
+    logFailure("checkName", error);
+    return { error: "too_many" };
+  }
   if (error || typeof data !== "object" || data === null) {
     logFailure("checkName", error);
     return { error: "failed" };
@@ -99,7 +102,10 @@ export async function rollHandle(reading: unknown): Promise<{ handle: string } |
   const candidates = handleCandidates(typeof reading === "string" ? reading : null, random);
   // 候補をまとめて1回で聞く（1回と数える）
   const { data, error } = await supabase.rpc("first_free_handle", { candidates });
-  if (tooMany(error)) return { error: "too_many" };
+  if (tooMany(error)) {
+    logFailure("rollHandle", error);
+    return { error: "too_many" };
+  }
   if (error) {
     logFailure("rollHandle", error);
     return { error: "failed" };
@@ -118,38 +124,23 @@ export async function saveName(nickname: unknown, handle: unknown): Promise<Save
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
 
-  const values = { nickname: text(nickname), handle: text(handle) };
-  const existing = await myProfile(supabase, user).catch((e: unknown) => {
-    logFailure("saveName.profile", e);
-    return undefined;
-  });
-  if (existing === undefined) return { error: "failed" };
-  // 直した行を返してもらい、1行も直らなかった時を「できた」と見ない
-  const { data, error } = existing
-    ? await supabase.from("profiles").update(values).eq("user_id", user.id).select("user_id")
-    : await supabase.from("profiles").insert(values).select("user_id");
-
-  if (tooMany(error)) return { error: "too_many" };
-  if (error) {
-    // ほかの画面で先に作り終えていた時は、そのまま「わたし」へ
-    if (error.code === "23505" && error.message?.includes("profiles_pkey")) redirect("/me");
-    const problem = problemFromError(error);
-    if (problem) {
-      const isNickname = problem.startsWith("nickname_");
-      return { problems: { nickname: isNickname ? problem : null, handle: isNickname ? null : problem } };
-    }
+  // 作るのも直すのも、データの置き場の側の1つの関数で（断られた保存も回数に入る）
+  const { data, error } = await supabase.rpc("save_name", { nickname: text(nickname), handle: text(handle) });
+  if (tooMany(error)) {
+    logFailure("saveName", error);
+    return { error: "too_many" };
+  }
+  const result: unknown = data;
+  if (error || typeof result !== "object" || result === null || !("problem" in result)) {
     logFailure("saveName", error);
     return { error: "failed" };
   }
-  if (!data || data.length !== 1) {
-    logFailure("saveName.noRow");
-    return { error: "failed" };
+  const problem = result.problem;
+  if (problem === null) redirect("/me");
+  if (isProblem(problem)) {
+    const isNickname = problem.startsWith("nickname_");
+    return { problems: { nickname: isNickname ? problem : null, handle: isNickname ? null : problem } };
   }
-  redirect("/me");
-}
-
-function problemFromError(error: { code?: string; message?: string }): Problem | null {
-  if (error.code === "23514" && isProblem(error.message)) return error.message;
-  if (error.code === "23505" && error.message?.includes("profiles_handle_key")) return "handle_taken";
-  return null;
+  logFailure("saveName.answer");
+  return { error: "failed" };
 }

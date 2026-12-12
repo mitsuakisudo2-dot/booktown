@@ -62,6 +62,8 @@ export class Db {
     try {
       const result = await fn();
       await this.query("reset role");
+      // 終わったら「だれとして」も消す（次の操作が、この人のまま数えられないように）
+      await this.query("select set_config('request.jwt.claims', '', true)");
       await this.query("release savepoint as_user");
       return result;
     } catch (e) {
@@ -82,12 +84,25 @@ export class Db {
     throw new Error(`断られるはずが通った：${sql}`);
   }
 
-  async createName(who: { id: string }, nickname: string, handle: string) {
-    return this.as(who, () =>
-      this.query<{ nickname: string; handle: string }>(
-        "insert into public.profiles (nickname, handle) values ($1, $2) returning nickname, handle",
-        [nickname, handle],
-      ),
+  /** アプリと同じ道（保存の関数）で名前を保存する。問題の名前を返す（保存できたら null） */
+  async saveName(who: { id: string }, nickname: string, handle: string): Promise<string | null> {
+    const { rows } = await this.as(who, () =>
+      this.query<{ r: { problem: string | null } }>("select public.save_name($1, $2) as r", [nickname, handle]),
     );
+    return rows[0].r.problem;
+  }
+
+  /** 保存できるはずの名前を保存し、保存した行を返す */
+  async createName(who: { id: string }, nickname: string, handle: string) {
+    const problem = await this.saveName(who, nickname, handle);
+    if (problem !== null) throw new Error(`保存できるはずが断られた：${problem}`);
+    return this.as(who, () =>
+      this.query<{ nickname: string; handle: string }>("select nickname, handle from public.profiles where user_id = $1", [who.id]),
+    );
+  }
+
+  /** 回数の数を空ける（同じ人で多くの場面を試す時に、回数の上限に当たらないように） */
+  async resetTurns(who: { id: string }) {
+    await this.query("delete from private.rate_counts where user_id = $1", [who.id]);
   }
 }

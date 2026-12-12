@@ -31,6 +31,21 @@ describe("ログインの戻り先の住所", () => {
     }
   });
 
+  it("独自の住所は、APP_HOSTS に足した物だけを使う", () => {
+    const env = { ...vercel, APP_HOSTS: " Www.Booktown.page , other.example " };
+    expect(appOrigin("www.booktown.page", "https", env)).toBe("https://www.booktown.page");
+    expect(appOrigin("other.example", "https", env)).toBe("https://other.example");
+    expect(appOrigin("www.booktown.page", "https", vercel)).toBeNull();
+    expect(appOrigin("evil.example.com", "https", env)).toBeNull();
+    // 空の区切りは、住所として数えない
+    expect(appOrigin("", "https", { ...vercel, APP_HOSTS: ",," })).toBeNull();
+  });
+
+  it("Vercel の上でも、照らす住所が1つも無い時は、形だけを見る（だれも入れなくならない）", () => {
+    expect(appOrigin("booktown.page", "https", { VERCEL: "1", VERCEL_URL: "", APP_HOSTS: " , " })).toBe("https://booktown.page");
+    expect(appOrigin("a b", "https", { VERCEL: "1" })).toBeNull();
+  });
+
   it("住所の形でない物は、どこでも使わない", () => {
     for (const host of ["a b", "evil.com/path", "evil.com@x", "x\r\ny"]) {
       expect(appOrigin(host, "https", {}), host).toBeNull();

@@ -20,6 +20,9 @@ import {
 const CHECK_DELAY_MS = 350;
 // ID が短すぎる事は、打っている途中によくあるので、手が止まってから知らせる
 const SHORT_DELAY_MS = 900;
+// 打っている途中の確かめが回数の上限に当たったら、しばらく聞かない（知らせも出さない）。
+// その間は、保存の時にデータの置き場の側が確かめる
+const CHECK_PAUSE_MS = 60_000;
 
 type Checked = { nickname: string; handle: string; problems: Problems };
 
@@ -55,6 +58,7 @@ export default function NameForm({
   const [settledHandle, setSettledHandle] = useState(initial?.handle ?? "");
   const [saving, startSaving] = useTransition();
   const composing = useRef(false);
+  const checksPausedUntil = useRef(0);
   const router = useRouter();
 
   const cleaned = cleanNickname(nickname);
@@ -87,6 +91,7 @@ export default function NameForm({
 
   useEffect(() => {
     if (cleaned === "" && handle === "") return;
+    if (Date.now() < checksPausedUntil.current) return;
     let stale = false;
     const timer = setTimeout(async () => {
       // 確かめに失敗しても、打った字はそのまま。保存の時にもう一度確かめる
@@ -94,7 +99,7 @@ export default function NameForm({
       if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
-        else if (result.error === "too_many") setFailure("too_many");
+        else if (result.error === "too_many") checksPausedUntil.current = Date.now() + CHECK_PAUSE_MS;
         return;
       }
       setChecked({ nickname: cleaned, handle, problems: result });

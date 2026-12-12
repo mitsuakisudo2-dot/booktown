@@ -357,6 +357,39 @@ test("回数の上限に当たったら、少し止めている事を知らせ�
   (page as Page & { problems: string[] }).problems.length = 0;
 });
 
+test("打っている途中の確かめが回数の上限に当たっても、知らせは出さず、保存の時に確かめる", async ({ page, request }) => {
+  await signIn(page);
+  await request.get(`${MOCK}/__mock/limit?on=check`);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await page.waitForTimeout(800);
+  await expect(page.getByText("続けて何度も試したので")).toHaveCount(0);
+  await expect(page.getByText("この ID は使われています")).toHaveCount(0);
+  // 押せる。保存の時に置き場の側が確かめ、使われている事を知らせる
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+  await expect(page).toHaveURL(/\/name$/);
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await expect(page.getByText("この ID は使われています")).toHaveCount(0);
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("前からの ID が、あとで使えない言葉になっていても、呼び名だけ変えられる", async ({ page, request }) => {
+  await request.get(`${MOCK}/__mock/seed?nickname=${encodeURIComponent("しおり")}&handle=settings`);
+  await signIn(page);
+  await expect(page).toHaveURL(/\/me$/);
+  await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.waitForTimeout(600);
+  await expect(page.getByText("アプリで使う言葉なので選べません")).toHaveCount(0);
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+  await expect(page.getByText("@settings", { exact: true })).toBeVisible();
+});
+
 test("Google から戻る所の返事は、途中で保存させない", async ({ request }) => {
   const res = await request.get("/auth/callback?code=wrong", { maxRedirects: 0 });
   expect(res.status()).toBe(307);
@@ -370,6 +403,20 @@ test("LINE などのアプリの中の画面で開いたら、Safari や Chrome 
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
+  // LINE では、外のブラウザで開く印を付けた住所へのリンクを出す
+  await expect(page.getByRole("link", { name: "Safari や Chrome で開く" })).toHaveAttribute("href", "/?openExternalBrowser=1");
+  await context.close();
+});
+
+test("Android のアプリの中の画面でも知らせ、LINE のほかでは外で開くリンクは出さない", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Safari や Chrome で開く" })).toHaveCount(0);
   await context.close();
 });
 
@@ -377,6 +424,7 @@ test("ふつうのブラウザでは、アプリの中の画面の知らせを�
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
   await expect(page.getByText("アプリの中の画面では")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Safari や Chrome で開く" })).toHaveCount(0);
 });
 
 test("拡大して狭くなった時（幅 280）も、どの画面も横にはみ出さない", async ({ page }) => {
