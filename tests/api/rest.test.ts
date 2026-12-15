@@ -1,0 +1,240 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+// アプリを通さず、Supabase の入口（API）に直に来た時に断られるかを、2人の立場で攻めて見る。
+// 手元の Supabase（supabase start）を相手にする。値は supabase status から渡す（手元だけの鍵で、秘密ではない）。
+
+const API = process.env.SUPABASE_API_URL ?? "";
+const PUBLIC_KEY = process.env.SUPABASE_PUBLIC_KEY ?? "";
+const ADMIN_KEY = process.env.SUPABASE_ADMIN_KEY ?? "";
+const ready = Boolean(API && PUBLIC_KEY && ADMIN_KEY);
+
+// 人を作って消すので、手元の Supabase にしか繋がない
+if (ready && !["127.0.0.1", "localhost"].includes(new URL(API).hostname)) {
+  throw new Error("API の確かめは、手元の Supabase にだけ繋ぎます");
+}
+
+// GitHub の確かめでは、値が無くても黙って飛ばさず、落とす
+it.runIf(Boolean(process.env.CI))("GitHub の確かめでは、手元の Supabase の値が渡っている", () => {
+  expect(ready).toBe(true);
+});
+
+type Person = { id: string; token: string; email: string };
+
+async function call(path: string, init: RequestInit & { token?: string; key?: string } = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("apikey", init.key ?? PUBLIC_KEY);
+  if (init.token) headers.set("authorization", `Bearer ${init.token}`);
+  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(`${API}${path}`, { ...init, headers });
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: res.status, json: json as Record<string, unknown> & unknown[] };
+}
+
+const admin = (path: string, init: RequestInit = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${ADMIN_KEY}`);
+  return call(path, { ...init, headers, key: ADMIN_KEY });
+};
+
+async function person(): Promise<Person> {
+  const email = `api-${crypto.randomUUID()}@example.com`;
+  const password = crypto.randomUUID();
+  const made = await admin("/auth/v1/admin/users", {
+    method: "POST",
+    body: JSON.stringify({ email, password, email_confirm: true }),
+  });
+  expect(made.status, JSON.stringify(made.json)).toBe(200);
+  const signedIn = await call("/auth/v1/token?grant_type=password", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.json)).toBe(200);
+  return { id: String(made.json.id), token: String(signedIn.json.access_token), email };
+}
+
+describe.skipIf(!ready)("API に直に来た時", () => {
+  let a: Person;
+  let b: Person;
+
+  beforeAll(async () => {
+    a = await person();
+    b = await person();
+    const res = await call("/rest/v1/rpc/save_name", {
+      method: "POST",
+      token: a.token,
+      body: JSON.stringify({ nickname: "しおり", handle: `a_${a.id.slice(0, 8)}` }),
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toEqual({ problem: null });
+  });
+
+  afterAll(async () => {
+    for (const p of [a, b]) if (p) await admin(`/auth/v1/admin/users/${p.id}`, { method: "DELETE" });
+  });
+
+  it("回数の上限：断られた保存も数え、10分に10回を超えると 429（多すぎる）で断る", async () => {
+    const c = await person();
+    try {
+      const body = JSON.stringify({ nickname: "しおり", handle: `a_${a.id.slice(0, 8)}` });
+      for (let i = 0; i < 10; i++) {
+        const taken = await call("/rest/v1/rpc/save_name", { method: "POST", token: c.token, body });
+        expect(taken.status, `${i}: ${JSON.stringify(taken.json)}`).toBe(200);
+        expect(taken.json).toEqual({ problem: "handle_taken" });
+      }
+      const over = await call("/rest/v1/rpc/save_name", {
+        method: "POST",
+        token: c.token,
+        body: JSON.stringify({ nickname: "しおり", handle: "free_api_two" }),
+      });
+      expect(over.status).toBe(429);
+      expect(over.json.code).toBe("PT429");
+    } finally {
+      await admin(`/auth/v1/admin/users/${c.id}`, { method: "DELETE" });
+    }
+  });
+
+  it("名前の表には直に書けない（自分の行も）。保存は save_name から", async () => {
+    const made = await call("/rest/v1/profiles", {
+      method: "POST",
+      token: b.token,
+      body: JSON.stringify({ nickname: "ふみ", handle: `b_${b.id.slice(0, 8)}` }),
+    });
+    expect(made.status).toBe(403);
+    const changed = await call(`/rest/v1/profiles?user_id=eq.${a.id}`, {
+      method: "PATCH",
+      token: a.token,
+      body: JSON.stringify({ nickname: "栞" }),
+    });
+    expect(changed.status).toBe(403);
+    const anon = await call("/rest/v1/rpc/save_name", { method: "POST", body: JSON.stringify({ nickname: "x", handle: "anon_api" }) });
+    expect(anon.status).toBe(401);
+  });
+
+  it("確かめは送るだけの読み方（GET）では動かず、数える関数には API から届かない", async () => {
+    const get = await call("/rest/v1/rpc/check_name?nickname=x&handle=abc", { token: b.token });
+    expect(get.status).toBe(405);
+    const hidden = await call("/rest/v1/rpc/take_turn", { method: "POST", token: b.token, body: JSON.stringify({ act: "check" }) });
+    expect(hidden.status).toBe(404);
+  });
+
+  it("サイコロの ID は、候補から空いている物を1つだけ返す。入っていない人は聞けない", async () => {
+    const taken = `a_${a.id.slice(0, 8)}`;
+    const res = await call("/rest/v1/rpc/first_free_handle", {
+      method: "POST",
+      token: b.token,
+      body: JSON.stringify({ candidates: [taken, "settings", "free_api_one"] }),
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toBe("free_api_one");
+    const anon = await call("/rest/v1/rpc/first_free_handle", {
+      method: "POST",
+      body: JSON.stringify({ candidates: ["free_api_one"] }),
+    });
+    expect(anon.status).toBe(401);
+  });
+
+  it("場面5 新しい人は自分でアカウントを作れない", async () => {
+    const res = await call("/auth/v1/signup", {
+      method: "POST",
+      body: JSON.stringify({ email: `new-${crypto.randomUUID()}@example.com`, password: crypto.randomUUID() }),
+    });
+    expect(res.status).toBe(422);
+    expect(res.json.error_code).toBe("signup_disabled");
+  });
+
+  it("場面5 名前もメールも無い「おためし」のアカウントも作れない", async () => {
+    const res = await call("/auth/v1/signup", { method: "POST", body: JSON.stringify({}) });
+    expect(res.status).toBe(422);
+    expect(["signup_disabled", "anonymous_provider_disabled"]).toContain(res.json.error_code);
+  });
+
+  it("場面3 同じ ID で「あれば上書き」を送っても、ほかの人の行は書き換わらない", async () => {
+    const res = await call("/rest/v1/profiles?on_conflict=handle", {
+      method: "POST",
+      token: b.token,
+      headers: { prefer: "resolution=merge-duplicates,return=representation" },
+      body: JSON.stringify({ nickname: "乗っ取り", handle: `a_${a.id.slice(0, 8)}` }),
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const mine = await call(`/rest/v1/profiles?select=nickname`, { token: a.token });
+    expect(mine.json).toEqual([{ nickname: "しおり" }]);
+  });
+
+  it("場面4 GraphQL からも、ほかの人の名前の行は読めない", async () => {
+    // GraphQL の入口は、使わないので切ってある事が多い。切ってあっても開いていても、ほかの人の行は出てこない事を見る
+    const query = JSON.stringify({ query: "{ profilesCollection { edges { node { handle } } } }" });
+    const asB = await call("/graphql/v1", { method: "POST", token: b.token, body: query });
+    expect(JSON.stringify(asB.json)).not.toContain(`a_${a.id.slice(0, 8)}`);
+    const asAnon = await call("/graphql/v1", { method: "POST", body: query });
+    expect(JSON.stringify(asAnon.json)).not.toContain(`a_${a.id.slice(0, 8)}`);
+  });
+
+  it("場面3 ほかの人の名前は書き換えられない", async () => {
+    const res = await call(`/rest/v1/profiles?user_id=eq.${a.id}`, {
+      method: "PATCH",
+      token: b.token,
+      headers: { prefer: "return=representation" },
+      body: JSON.stringify({ nickname: "乗っ取り" }),
+    });
+    expect(res.status).toBe(403);
+    const mine = await call(`/rest/v1/profiles?select=nickname`, { token: a.token });
+    expect(mine.json).toEqual([{ nickname: "しおり" }]);
+  });
+
+  it("場面3 ほかの人の名前の行は作れず、消すこともできない", async () => {
+    const made = await call("/rest/v1/profiles", {
+      method: "POST",
+      token: b.token,
+      body: JSON.stringify({ user_id: a.id, nickname: "x", handle: `b_${b.id.slice(0, 8)}` }),
+    });
+    expect(made.status).toBe(403);
+    const removed = await call(`/rest/v1/profiles?user_id=eq.${a.id}`, { method: "DELETE", token: a.token });
+    expect(removed.status).toBe(403);
+  });
+
+  it("場面4 ほかの人の名前の行は読めず、入っていない人は何も読めない", async () => {
+    const asB = await call("/rest/v1/profiles?select=user_id", { token: b.token });
+    expect(asB.status).toBe(200);
+    expect(asB.json).toEqual([]);
+    const asAnon = await call("/rest/v1/profiles?select=*");
+    expect(asAnon.status).toBe(401);
+  });
+
+  it("場面4 ログインの名簿と、中で使う関数には、API から届かない", async () => {
+    for (const schema of ["auth", "private"]) {
+      const res = await call("/rest/v1/users?select=email", { token: b.token, headers: { "accept-profile": schema } });
+      expect(res.status, schema).toBe(406);
+    }
+    const hidden = await call("/rest/v1/rpc/handle_taken", { method: "POST", token: b.token, body: JSON.stringify({ h: "x" }) });
+    expect(hidden.status).toBe(404);
+  });
+
+  it("場面1 ID が使われているかは分かるが、だれの物かは分からない", async () => {
+    const res = await call("/rest/v1/rpc/check_name", {
+      method: "POST",
+      token: b.token,
+      body: JSON.stringify({ nickname: "文庫", handle: `a_${a.id.slice(0, 8)}` }),
+    });
+    expect(res.json).toEqual({ nickname: null, handle: "handle_taken" });
+    const anon = await call("/rest/v1/rpc/check_name", { method: "POST", body: JSON.stringify({ nickname: "x", handle: "abc" }) });
+    expect(anon.status).toBe(401);
+  });
+
+  it("場面4 ログアウトした後の印では、もう読めない", async () => {
+    const c = await person();
+    try {
+      const out = await call("/auth/v1/logout?scope=local", { method: "POST", token: c.token });
+      expect(out.status).toBe(204);
+      const user = await call("/auth/v1/user", { token: c.token });
+      expect(user.status).toBe(403);
+    } finally {
+      await admin(`/auth/v1/admin/users/${c.id}`, { method: "DELETE" });
+    }
+  });
+});
