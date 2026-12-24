@@ -128,6 +128,8 @@ describe("場面2 入れた字が仕掛けとして動かない", () => {
       const cases: [string, string][] = [
         ["", "nickname_empty"],
         [cp(0x3000, 0x200b, 0x200d, 0xfe0f), "nickname_empty"],
+        [cp(0xe0080), "nickname_empty"],
+        [cp(0xe0fff, 0xfff0, 0x1d159), "nickname_empty"],
         ["あ".repeat(21), "nickname_long"],
       ];
       for (const [n, problem] of cases) {

@@ -44,6 +44,21 @@ describe("呼び名の長さ", () => {
     expect(nicknameProblem(cleanNickname(cp(0x200d, 0xfe0f, 0x3000)))).toBe("nickname_empty");
   });
 
+  it("Unicode が「出さない」と決めている字は、どの1字だけでも空と数える", () => {
+    const passed: string[] = [];
+    for (let i = 1; i <= 0x10ffff; i++) {
+      if (i >= 0xd800 && i <= 0xdfff) continue;
+      const c = cp(i);
+      if (!/\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Cc}|\p{Z}/u.test(c)) continue;
+      if (nicknameProblem(cleanNickname(c)) !== "nickname_empty") passed.push(i.toString(16));
+    }
+    expect(passed).toEqual([]);
+  });
+
+  it("中身の無い音符の字と、置き換えの印だけの名前も空と数える", () => {
+    expect(nicknameProblem(cleanNickname(cp(0x1d159, 0xfffc)))).toBe("nickname_empty");
+  });
+
   it("20字まではよく、21字は長すぎる", () => {
     expect(nicknameProblem("あ".repeat(20))).toBeNull();
     expect(nicknameProblem("あ".repeat(21))).toBe("nickname_long");
