@@ -89,3 +89,10 @@ jobs:
         run: |
           jq -er .comment <<< "$RESULT" > .review/comment.md
           gh pr comment "${{ github.event.pull_request.number }}" --body-file .review/comment.md
+
+      # 鍵の間違いや残高切れの時、上の手順の記録には訳が出ないため
+      - name: 見直せなかった訳を出す
+        if: failure() && steps.review.outcome == 'failure'
+        run: |
+          jq -r 'if type == "array" then .[] else . end | select(.type == "result") | "::error::\(.subtype): \(.result // .errors // "訳は分かりませんでした" | tostring | .[0:500])"' \
+            "$RUNNER_TEMP/claude-execution-output.json"
