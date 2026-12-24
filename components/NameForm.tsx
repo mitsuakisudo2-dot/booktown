@@ -59,6 +59,8 @@ export default function NameForm({
   const [saving, startSaving] = useTransition();
   const composing = useRef(false);
   const checksPausedUntil = useRef(0);
+  // ID の欄に自分で打った回数。サイコロの返事を待つ間に打ったかを見る
+  const handleEdits = useRef(0);
   // 止めていた間が明けたら、今の欄の中身でもう一度聞く
   const [resumed, setResumed] = useState(0);
   const router = useRouter();
@@ -125,6 +127,7 @@ export default function NameForm({
   async function onRollHandle() {
     setRollingHandle(true);
     setFailure(null);
+    const editsBefore = handleEdits.current;
     try {
       const reading = rolled && rolled.nickname === nickname ? rolled.reading : null;
       const result = await rollHandle(reading).catch(() => ({ error: "failed" as const }));
@@ -133,7 +136,8 @@ export default function NameForm({
         else setFailure(result.error);
         return;
       }
-      setHandle(result.handle);
+      // 待つ間に自分で打っていたら、打った字を残す
+      if (handleEdits.current === editsBefore) setHandle(result.handle);
     } finally {
       setRollingHandle(false);
     }
@@ -214,6 +218,7 @@ export default function NameForm({
             value={handle}
             onChange={(e) => {
               const value = e.target.value;
+              handleEdits.current += 1;
               setHandle(composing.current ? value : normalizeHandle(value));
               setFailure(null);
             }}

@@ -16,13 +16,14 @@ const SAFARI_VERSION = /\bSafari\/\d/;
 export default async function EntryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ e?: string | string[] }>;
+  searchParams: Promise<{ e?: string | string[]; error?: string | string[] }>;
 }) {
   const supabase = await createClient();
   const user = await currentUser(supabase);
   if (user) redirect((await myProfile(supabase, user)) ? "/me" : "/name");
 
-  const { e } = await searchParams;
+  // error は、ログインの途中の印が切れた・壊れた時に、Supabase が /auth/callback を通さず入口へ直に戻して付ける
+  const { e, error } = await searchParams;
   // LINE などのアプリの中の画面では、Google がログインを断る（Google の決まり）。先に知らせる
   const userAgent = (await headers()).get("user-agent") ?? "";
   const inApp = IN_APP.test(userAgent) || (IOS_WEBVIEW.test(userAgent) && !SAFARI_VERSION.test(userAgent));
@@ -72,7 +73,7 @@ export default async function EntryPage({
           Google で入る
         </button>
       </form>
-      {e === "failed" && (
+      {(e === "failed" || error !== undefined) && (
         <p className="error" role="alert">
           うまく入れませんでした。<wbr />もう一度お試しください
         </p>
