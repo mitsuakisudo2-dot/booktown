@@ -128,6 +128,8 @@ describe("場面2 入れた字が仕掛けとして動かない", () => {
       const cases: [string, string][] = [
         ["", "nickname_empty"],
         [cp(0x3000, 0x200b, 0x200d, 0xfe0f), "nickname_empty"],
+        [cp(0xe0080), "nickname_empty"],
+        [cp(0xe0fff, 0xfff0, 0x1d159), "nickname_empty"],
         ["あ".repeat(21), "nickname_long"],
       ];
       for (const [n, problem] of cases) {
@@ -314,8 +316,69 @@ describe("場面8 運営になりすませない", () => {
     "ADM1N",
     "Official",
     "staff",
+    // 飾りの付いた字
+    "àdmin",
+    "Bóoktown",
+    `Boo${cp(0x336)}kTown`,
+    "ɓooktown",
+    "ʙᴏᴏᴋᴛᴏᴡɴ",
+    // 囲みの字、よその国の字、絵のような字
+    "🅱ooktown",
+    "🅑🅞🅞🅚🅣🅞🅦🅝",
+    "🇧ooktown",
+    "booĸtown",
+    "ბooktown",
+    "bσσktσwn",
+    "ᗷOOKTOᗯᑎ",
+    "6ooktown",
+    // 記号や縦の線を挟む
+    "公|式",
+    "公｜式",
+    "公丨式",
+    "公l式",
+    "運|営",
+    "B|ookTown",
+    "B｜ookTown",
+    // 大きい・小さいかな、似た形のかなと漢字
+    "ブツクタウン",
+    "ブックタゥン",
+    "ブック夕ウン",
+    "プックタウン",
+    "ブックタウソ",
+    "フ゛ックタウン",
+    "オフイシャル",
+    "スタツフ",
+    "ス夕ッフ",
+    "运营",
+    "運營",
+    "運宮",
   ];
-  const fine = ["月夜のしおり", "バドミントン部", "読書家", "公園のベンチ", "運動会", "booklover", "town"];
+  const fine = [
+    "月夜のしおり",
+    "バドミントン部",
+    "読書家",
+    "公園のベンチ",
+    "運動会",
+    "booklover",
+    "town",
+    "ブックカフェ",
+    "ダウンタウン",
+    "夕焼け",
+    "工藤",
+    "紫式部",
+    "営業マン",
+    "二宮",
+    "東京|大阪",
+    "スタンプ",
+    "フィッシュ",
+    "エイリアン",
+    "José",
+    "Müller",
+    "Łukasz",
+    "Михаил",
+    "김민수",
+    "📚🐛",
+  ];
 
   it("運営に見える呼び名は断る", () =>
     db.tx(async () => {
@@ -324,6 +387,27 @@ describe("場面8 運営になりすませない", () => {
         await db.resetTurns(a);
         expect(await db.saveName(a, n, "abc"), n).toBe("nickname_reserved");
       }
+    }));
+
+  it("英字のどの1字にアクセントなどの飾りを付けても、運営の言葉は断る", { timeout: 60_000 }, () =>
+    db.tx(async () => {
+      // 飾りを外すと英字1字になる字を、Unicode から全部集める
+      const decorated = new Map<string, string[]>();
+      for (let c = 0xa0; c < 0x20000; c++) {
+        if (c >= 0xd800 && c < 0xe000) continue;
+        const base = cp(c).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+        if (/^[a-z]$/.test(base)) decorated.set(base, [...(decorated.get(base) ?? []), cp(c)]);
+      }
+      const names = ["booktown", "admin", "official", "staff"].flatMap((word) =>
+        [...word].flatMap((letter, i) => (decorated.get(letter) ?? []).map((d) => word.slice(0, i) + d + word.slice(i + 1))),
+      );
+      expect(names.length).toBeGreaterThan(1000);
+      const { rows } = await db.query<{ n: string }>(
+        `select n from unnest($1::text[]) n
+         where private.nickname_problem(private.clean_nickname(n)) is distinct from 'nickname_reserved'`,
+        [names],
+      );
+      expect(rows.map((r) => r.n)).toEqual([]);
     }));
 
   it("運営と関係ない呼び名は通る", () =>
@@ -387,6 +471,33 @@ describe("場面8 運営になりすませない", () => {
       await db.createName(a, "しおり", "shiori");
       expect(await db.saveName(a, "しおり", "booktown_staff")).toBe("handle_reserved");
       expect(await db.saveName(a, "運営", "shiori")).toBe("nickname_reserved");
+    }));
+});
+
+describe("ログインの名簿の、本人が書ける欄", () => {
+  it("Google から届く名前などは入り、1万バイトを超える物は断る", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      const write = async (data: object) => {
+        await db.query("savepoint w");
+        try {
+          await db.query("update auth.users set raw_user_meta_data = $2 where id = $1", [a.id, JSON.stringify(data)]);
+          return null;
+        } catch (e) {
+          await db.query("rollback to savepoint w");
+          return (e as Error).message;
+        }
+      };
+      expect(await write({ full_name: "栞".repeat(100), avatar_url: `https://example.com/${"a".repeat(2000)}` })).toBeNull();
+      expect(await write({ big: "x".repeat(10_000) })).toBe("user_data_long");
+      expect(await write({ big: "栞".repeat(4_000) })).toBe("user_data_long");
+      await expect(
+        db.query(
+          `insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+           values (gen_random_uuid(), $1, $2, 'totp', 'unverified', now(), now())`,
+          [a.id, "x".repeat(1_001)],
+        ),
+      ).rejects.toThrow("factor_name_long");
     }));
 });
 
