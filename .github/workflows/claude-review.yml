@@ -1,0 +1,62 @@
+# PR を出すと、別の Claude が変更を読んで、気になる所を PR のコメントに1つ書く。
+#
+# - 動く時：PR を出した時と、下書きから「見てよい」に変えた時。後から直してもう一度見てほしい時は、いちど下書きに戻してから「見てよい」にする
+# - 動かない時：取り込む先とぶつかっている（conflict）PR では、GitHub が動かさない。ぶつかりを直した後に、上と同じく下書きに戻してから「見てよい」にする
+# - できる事：Claude は渡されたコードを読んで、文を返すだけ。コードを書き換える事も、取り込む事もできない
+# - 鍵：リポジトリの Settings > Secrets and variables > Actions にある ANTHROPIC_API_KEY を使う。無い時は何もせずに終わる
+# - 費用：1回は、多くても 2 ドルほど。途中で止められて別のモデルが続けた時は、その分が増える（上限は .github/scripts/claude-review.mjs で決めている）
+# - やめる時：このファイルを消す
+name: Claude の見直し
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: 変更を読んでコメントする
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: 鍵が無いので、見直しをしない
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY が無いので、Claude の見直しはしていません"
+
+      - uses: actions/checkout@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          # 取り込んだ後の形と、その1つ前（取り込む先と、この PR）まで取る
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          node-version: 22
+
+      - name: Claude の API を使う道具を入れる
+        if: env.HAS_KEY == 'true'
+        run: npm install --prefix .github/scripts --no-save --ignore-scripts @anthropic-ai/sdk@1.25.0
+
+      - name: Claude が読む
+        if: env.HAS_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node .github/scripts/claude-review.mjs
+
+      - name: 結果を PR のコメントに書く
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file review.md

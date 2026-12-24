@@ -481,3 +481,29 @@ test("拡大して狭くなった時（幅 280）も、どの画面も横には�
   problems.push(...rest);
 });
 
+
+test("ID のサイコロの返事を待つ間に打った ID は、消えない", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.waitForTimeout(600);
+  // サーバーの返事を遅らせる
+  await page.route("**/name", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  const dice = page.getByRole("button", { name: "ID をサイコロで決める" });
+  await dice.click();
+  await expect(dice).toBeDisabled();
+  await page.getByLabel("ID", { exact: true }).fill("jibun_de_utta");
+  await expect(dice).toBeEnabled();
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("jibun_de_utta");
+
+  // 打たずに待てば、サイコロの ID が入る
+  await dice.click();
+  await expect(page.getByLabel("ID", { exact: true })).not.toHaveValue("jibun_de_utta");
+});
+
+test("Supabase が入口へ直に戻した時も、入れなかった事を知らせる", async ({ page }) => {
+  await page.goto("/?error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+parameter+is+invalid");
+  await expect(page.getByText("うまく入れませんでした。もう一度お試しください")).toBeVisible();
+});
