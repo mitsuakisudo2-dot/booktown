@@ -55,8 +55,10 @@ describe("呼び名の長さ", () => {
     expect(passed).toEqual([]);
   });
 
-  it("中身の無い音符の字と、置き換えの印だけの名前も空と数える", () => {
-    expect(nicknameProblem(cleanNickname(cp(0x1d159, 0xfffc)))).toBe("nickname_empty");
+  it("中身の無い音符の字・空きを表す古い文字・置き換えの印だけの名前も空と数える", () => {
+    for (const c of [0x1d159, 0xfffc, 0x13441, 0x13442, 0x16fe4]) {
+      expect(nicknameProblem(cleanNickname(cp(c))), c.toString(16)).toBe("nickname_empty");
+    }
   });
 
   it("20字まではよく、21字は長すぎる", () => {
