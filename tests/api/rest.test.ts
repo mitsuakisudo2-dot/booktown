@@ -42,17 +42,22 @@ const admin = (path: string, init: RequestInit = {}) => {
   return call(path, { ...init, headers, key: ADMIN_KEY });
 };
 
+/** 人を1人足して入る。メールの入口は閉じてあるので、管理の道で作った1回だけの印で入る */
 async function person(): Promise<Person> {
   const email = `api-${crypto.randomUUID()}@example.com`;
-  const password = crypto.randomUUID();
   const made = await admin("/auth/v1/admin/users", {
     method: "POST",
-    body: JSON.stringify({ email, password, email_confirm: true }),
+    body: JSON.stringify({ email, email_confirm: true }),
   });
   expect(made.status, JSON.stringify(made.json)).toBe(200);
-  const signedIn = await call("/auth/v1/token?grant_type=password", {
+  const link = await admin("/auth/v1/admin/generate_link", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ type: "magiclink", email }),
+  });
+  expect(link.status, JSON.stringify(link.json)).toBe(200);
+  const signedIn = await call("/auth/v1/verify", {
+    method: "POST",
+    body: JSON.stringify({ type: "magiclink", token_hash: link.json.hashed_token }),
   });
   expect(signedIn.status, JSON.stringify(signedIn.json)).toBe(200);
   return { id: String(made.json.id), token: String(signedIn.json.access_token), email };
@@ -144,14 +149,57 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       method: "POST",
       body: JSON.stringify({ email: `new-${crypto.randomUUID()}@example.com`, password: crypto.randomUUID() }),
     });
-    expect(res.status).toBe(422);
-    expect(res.json.error_code).toBe("signup_disabled");
+    expect(res.status).toBe(400);
+    expect(res.json.error_code).toBe("captcha_failed");
+  });
+
+  it("場面5 登録・おためし・メールの道は、設定でも閉じてある（人間の確認だけに頼らない）", async () => {
+    const res = await call("/auth/v1/settings");
+    expect(res.status).toBe(200);
+    expect(res.json.disable_signup).toBe(true);
+    expect(res.json.external).toMatchObject({ email: false, phone: false, anonymous_users: false });
+  });
+
+  it("場面4 メールを直に送る入口は、いる人にもいない人にも同じ答えを返す", async () => {
+    const nobody = `nobody-${crypto.randomUUID()}@example.com`;
+    const doors: [string, (email: string) => object][] = [
+      ["/auth/v1/otp", (email) => ({ email, create_user: false })],
+      ["/auth/v1/otp", (email) => ({ email })],
+      ["/auth/v1/magiclink", (email) => ({ email })],
+      ["/auth/v1/recover", (email) => ({ email })],
+      ["/auth/v1/resend", (email) => ({ type: "signup", email })],
+      ["/auth/v1/signup", (email) => ({ email, password: "wrong-password" })],
+      ["/auth/v1/token?grant_type=password", (email) => ({ email, password: "wrong-password" })],
+      ["/auth/v1/verify", (email) => ({ type: "email", email, token: "123456" })],
+    ];
+    for (const [path, body] of doors) {
+      const known = await call(path, { method: "POST", body: JSON.stringify(body(a.email)) });
+      const unknown = await call(path, { method: "POST", body: JSON.stringify(body(nobody)) });
+      expect(known.status, path).toBeGreaterThanOrEqual(400);
+      expect(known, path).toEqual(unknown);
+    }
+  });
+
+  it("名簿の本人が書ける欄には、大きな物を入れられない。前の中身は残る", async () => {
+    const put = (data: object) => call("/auth/v1/user", { method: "PUT", token: b.token, body: JSON.stringify({ data }) });
+    const small = await put({ note: "栞" });
+    expect(small.status, JSON.stringify(small.json)).toBe(200);
+    const big = await put({ big: "x".repeat(20_000) });
+    expect(big.status).toBeGreaterThanOrEqual(400);
+    // 小さく分けて足しても、合わせた大きさで断る
+    const parts: number[] = [];
+    for (let i = 0; i < 4; i++) parts.push((await put({ [`part${i}`]: "x".repeat(4_000) })).status);
+    expect(parts[0]).toBe(200);
+    expect(parts[3]).toBeGreaterThanOrEqual(400);
+    const now = await admin(`/auth/v1/admin/users/${b.id}`);
+    expect(JSON.stringify(now.json.user_metadata).length).toBeLessThan(10_000);
+    expect(now.json.user_metadata).toMatchObject({ note: "栞" });
   });
 
   it("場面5 名前もメールも無い「おためし」のアカウントも作れない", async () => {
     const res = await call("/auth/v1/signup", { method: "POST", body: JSON.stringify({}) });
-    expect(res.status).toBe(422);
-    expect(["signup_disabled", "anonymous_provider_disabled"]).toContain(res.json.error_code);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(["captcha_failed", "signup_disabled", "anonymous_provider_disabled"]).toContain(res.json.error_code);
   });
 
   it("場面3 同じ ID で「あれば上書き」を送っても、ほかの人の行は書き換わらない", async () => {
