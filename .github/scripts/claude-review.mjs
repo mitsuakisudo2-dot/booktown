@@ -8,7 +8,7 @@ import Anthropic from '@anthropic-ai/sdk';
 
 const MODEL = 'claude-opus-5-6';
 const DOLLARS_PER_TOKEN = { input: 4 / 1e6, output: 20 / 1e6 };
-// 読む量と書く量の上限。両方いっぱいまで使っても、1回は 2 ドルほど
+// 読む量と書く量の上限。両方いっぱいまで使って 2 ドルほど（下の fallbacks で別のモデルが続けた時は、その分が足される）
 const MAX_INPUT_TOKENS = 300_000;
 const MAX_OUTPUT_TOKENS = 40_000;
 
@@ -33,11 +33,14 @@ const SYSTEM = `あなたは、この PR を書いた人とは別の目で見直
 - 確かめきれなかったが気になる物は、最後の「確かめてほしい所」に分けて、最大3件。渡されていないファイルを見ないと決められない物も、ここに入れる
 - 0件の時は、1行目と、何を見たかの1文だけ`;
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+// quotepath を切らないと、日本語のファイル名が数字の並びになる
+const git = (...args) => execFileSync('git', ['-c', 'core.quotepath=off', ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 const list = (...args) => git(...args).split('\0').filter(Boolean);
 
 // 今いるのは「取り込んだ後の形」。HEAD^1 が取り込む先
-const NOT_LOCK = ['--', '.', ':(exclude)pnpm-lock.yaml'];
+const LOCK = 'pnpm-lock.yaml';
+const NOT_LOCK = ['--', '.', `:(exclude)${LOCK}`];
+const lockChanged = list('diff', '--name-only', '-z', 'HEAD^1', 'HEAD', '--', LOCK).length > 0;
 const diff = git('diff', 'HEAD^1', 'HEAD', ...NOT_LOCK);
 const changed = new Set(list('diff', '--name-only', '-z', 'HEAD^1', 'HEAD', ...NOT_LOCK));
 const added = new Set(list('diff', '--name-only', '-z', '--diff-filter=A', 'HEAD^1', 'HEAD', ...NOT_LOCK));
@@ -90,7 +93,14 @@ async function fit() {
   throw new Error('この PR は変わる所が多すぎて、1回では見直せません。PR を分けてください');
 }
 
+function write(text) {
+  const notes = lockChanged ? [`\`${LOCK}\`（入れる部品の版の一覧）も変わっていますが、機械が作る長いファイルなので見ていません。`] : [];
+  writeFileSync('review.md', `${[text, ...notes].join('\n\n')}\n\n---\nこの PR を書いた Claude とは別の Claude が、自動で書いたコメントです。\n`);
+}
+
 async function review() {
+  if (!diff) return write('見直す所がありませんでした。');
+
   const { left, messages } = await fit();
   if (left.length > 0) console.log(`渡していないファイル：${left.length} 個`);
 
@@ -109,7 +119,8 @@ async function review() {
 
   const { input_tokens, output_tokens } = message.usage;
   const dollars = input_tokens * DOLLARS_PER_TOKEN.input + output_tokens * DOLLARS_PER_TOKEN.output;
-  console.log(`${message.model}：読んだ量 ${input_tokens}、書いた量 ${output_tokens}、およそ ${dollars.toFixed(2)} ドル`);
+  const cost = message.model === MODEL ? `およそ ${dollars.toFixed(2)} ドル` : '別のモデルが続けたので、金額は Claude の管理画面で見る';
+  console.log(`${message.model}：読んだ量 ${input_tokens}、書いた量 ${output_tokens}、${cost}`);
 
   if (message.stop_reason !== 'end_turn') throw new Error(`見直しが途中で止まりました（${message.stop_reason}）`);
   const text = message.content
@@ -119,7 +130,7 @@ async function review() {
     .trim();
   if (!text) throw new Error('見直しの返事が空でした');
 
-  writeFileSync('review.md', `${text}\n\n---\nこの PR を書いた Claude とは別の Claude（${message.model}）が、自動で書いたコメントです。\n`);
+  write(text);
 }
 
 try {
