@@ -85,5 +85,7 @@ jobs:
         if: env.HAS_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMENT: ${{ fromJSON(steps.review.outputs.structured_output).comment }}
-        run: gh pr comment "${{ github.event.pull_request.number }}" --body "$COMMENT"
+          RESULT: ${{ steps.review.outputs.structured_output }}
+        run: |
+          jq -er .comment <<< "$RESULT" > .review/comment.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file .review/comment.md
