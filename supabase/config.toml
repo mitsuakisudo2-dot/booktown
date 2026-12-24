@@ -1,0 +1,23 @@
+# 手元の Supabase（supabase start）の設定。機械の確かめ（GitHub Actions）で使う。
+# 公開しているアプリの設定と同じく、新しい人が自分でアカウントを作れないようにする。
+project_id = "booktown"
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "http://localhost:3100"
+additional_redirect_urls = ["http://localhost:3100/auth/callback"]
+enable_signup = false
+
+# 入口は Google だけ。メールで入る道は閉じる。
+[auth.email]
+enabled = false
+
+# メールやパスワードを直に送ってくる入口には、先に「人間の確認」を求める。
+# アプリはこの入口を使わないので、確認の部品は画面に置かず、通る人はいない。
+# secret は手元だけの見せかけの値（公開しているアプリの設定は管理画面で入れる）。
+[auth.captcha]
+enabled = true
+provider = "turnstile"
+secret = "local-only-not-a-secret"
