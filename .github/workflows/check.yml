@@ -66,6 +66,9 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.6.0
+      # この番号は、外への通信に自動で使われる範囲に入っている。先に使われて立ち上がらない事があるので、取っておく
+      - name: 手元の Supabase が使う番号を空けておく
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - name: 手元の Supabase を立てる（表の作り方を当てる）
         run: supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,postgres-meta
       - name: 手元の鍵を渡す（手元だけで使う物で、秘密ではない）
