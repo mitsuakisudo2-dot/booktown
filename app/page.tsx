@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { signInWithGoogle } from "@/app/actions";
+import { logFailure } from "@/lib/log";
 import { createClient, currentUser, myProfile } from "@/lib/supabase/server";
 
 // 入口。入っていれば、名前があるかで「わたし」か「名前を作る」へ送る。
@@ -16,14 +17,18 @@ const SAFARI_VERSION = /\bSafari\/\d/;
 export default async function EntryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ e?: string | string[]; error?: string | string[] }>;
+  searchParams: Promise<Partial<Record<"e" | "error" | "error_code" | "code", string | string[]>>>;
 }) {
   const supabase = await createClient();
   const user = await currentUser(supabase);
   if (user) redirect((await myProfile(supabase, user)) ? "/me" : "/name");
 
-  // error は、ログインの途中の印が切れた・壊れた時に、Supabase が /auth/callback を通さず入口へ直に戻して付ける
-  const { e, error } = await searchParams;
+  // error と code は、Supabase が /auth/callback を通さず入口へ直に戻した時に付く
+  // （ログインの途中の印が切れた・壊れた、戻り先が管理画面の一覧に無い、など）
+  const { e, error, error_code, code } = await searchParams;
+  const returned = error !== undefined || error_code !== undefined || code !== undefined;
+  if (returned) logFailure("entry.returned", { code: error_code ?? error ?? "code_at_entry" });
+  if (error_code === "signup_disabled") redirect("/?e=invite");
   // LINE などのアプリの中の画面では、Google がログインを断る（Google の決まり）。先に知らせる
   const userAgent = (await headers()).get("user-agent") ?? "";
   const inApp = IN_APP.test(userAgent) || (IOS_WEBVIEW.test(userAgent) && !SAFARI_VERSION.test(userAgent));
@@ -73,7 +78,7 @@ export default async function EntryPage({
           Google で入る
         </button>
       </form>
-      {(e === "failed" || error !== undefined) && (
+      {(e === "failed" || returned) && (
         <p className="error" role="alert">
           うまく入れませんでした。<wbr />もう一度お試しください
         </p>

@@ -11,8 +11,9 @@ afterAll(async () => {
   await db.close();
 });
 
-const check = (handle = "abc") => `select public.check_name('しおり', '${handle}') as r`;
-const roll = "select public.first_free_handle($1) as h";
+type Checked = { nickname: string | null; handle: string | null };
+const check = (handle = "abc") => `select public.check_name('しおり', '${handle}')`;
+const roll = "select public.first_free_handle($1)";
 const eight = Array.from({ length: 8 }, (_, i) => `free_${i}_x`);
 
 async function times(who: { id: string }, n: number, sql: string, params: unknown[] = []) {
@@ -35,8 +36,7 @@ describe("回数の上限", () => {
       await times(a, 30, roll, [eight]);
       expect((await db.refused(a, roll, [eight])).code).toBe("PT429");
       // サイコロが上限でも、打っている途中の確かめは使える
-      const { rows } = await db.as(a, () => db.query<{ r: unknown }>(check()));
-      expect(rows[0].r).toEqual({ nickname: null, handle: null });
+      expect(await db.as(a, () => db.answer<Checked>(check()))).toEqual({ nickname: null, handle: null });
     }));
 
   it("名前を作る・変えるは10分に10回まで", () =>
@@ -69,17 +69,20 @@ describe("回数の上限", () => {
       const b = await db.newUser();
       await times(a, 200, check());
       expect((await db.refused(a, check())).code).toBe("PT429");
-      const { rows } = await db.as(b, () => db.query<{ r: unknown }>(check()));
-      expect(rows[0].r).toEqual({ nickname: null, handle: null });
+      expect(await db.as(b, () => db.answer<Checked>(check()))).toEqual({ nickname: null, handle: null });
     }));
 
   it("決まった時間が過ぎれば、数え直す", () =>
     db.tx(async () => {
       const a = await db.newUser();
       await times(a, 200, check());
-      await db.query("update private.rate_counts set window_start = now() - interval '11 minutes' where user_id = $1", [a.id]);
-      const { rows } = await db.as(a, () => db.query<{ r: unknown }>(check()));
-      expect(rows[0].r).toEqual({ nickname: null, handle: null });
+      const age = (minutes: number) =>
+        db.query("update private.rate_counts set window_start = now() - make_interval(mins => $2) where user_id = $1", [a.id, minutes]);
+      // 10分たつ前は、まだ断る（数える時間が、決めより短くなっていない）
+      await age(9);
+      expect((await db.refused(a, check())).code).toBe("PT429");
+      await age(11);
+      expect(await db.as(a, () => db.answer<Checked>(check()))).toEqual({ nickname: null, handle: null });
     }));
 
   it("数えている表は、入っている人にも入っていない人にも読めず、書けない", () =>
@@ -118,8 +121,8 @@ describe("場面8 アプリの住所とぶつかる ID", () => {
       const a = await db.newUser();
       for (const h of ["settings", "LOGIN", "ａｐｉ", "search", "_next", "robots"]) {
         expect(await db.saveName(a, "しおり", h), h).toBe("handle_system");
-        const { rows } = await db.as(a, () => db.query<{ r: { handle: string } }>(check(h)));
-        expect(rows[0].r.handle, h).toBe("handle_system");
+        const checked = await db.as(a, () => db.answer<Checked>(check(h)));
+        expect(checked.handle, h).toBe("handle_system");
       }
     }));
 
@@ -142,8 +145,7 @@ describe("場面8 アプリの住所とぶつかる ID", () => {
       ]);
       await db.query("alter table public.profiles enable trigger profiles_before_write");
 
-      const { rows } = await db.as(a, () => db.query<{ r: unknown }>("select public.check_name('運営', 'settings') as r"));
-      expect(rows[0].r).toEqual({ nickname: null, handle: null });
+      expect(await db.as(a, () => db.answer<Checked>("select public.check_name('運営', 'settings')"))).toEqual({ nickname: null, handle: null });
 
       // 呼び名はそのまま、ID だけ変える
       expect(await db.saveName(a, "運営", "tsukiyo")).toBeNull();
@@ -165,21 +167,17 @@ describe("場面8 アプリの住所とぶつかる ID", () => {
       const a = await db.newUser();
       const b = await db.newUser();
       await db.createName(b, "ふみ", "taken_one");
-      const { rows } = await db.as(a, () => db.query<{ h: string | null }>(roll, [["login", "taken_one", "ab", "free_one"]]));
-      expect(rows[0].h).toBe("free_one");
+      expect(await db.as(a, () => db.answer<string | null>(roll, [["login", "taken_one", "ab", "free_one"]]))).toBe("free_one");
     }));
 
   it("サイコロの候補は8個まで。多すぎる時と、使える物が無い時は何も返さない", () =>
     db.tx(async () => {
       const a = await db.newUser();
       const nine = Array.from({ length: 9 }, (_, i) => `free_${i}_y`);
-      const { rows } = await db.as(a, () =>
-        db.query<{ x: string | null; y: string | null; z: string | null }>(
-          "select public.first_free_handle($1) as x, public.first_free_handle($2) as y, public.first_free_handle($3) as z",
-          [nine, ["login", "ab"], eight],
-        ),
-      );
-      expect(rows[0]).toEqual({ x: null, y: null, z: "free_0_x" });
+      const ask = (candidates: string[]) => db.as(a, () => db.answer<string | null>(roll, [candidates]));
+      expect(await ask(nine)).toBeNull();
+      expect(await ask(["login", "ab"])).toBeNull();
+      expect(await ask(eight)).toBe("free_0_x");
     }));
 
   it("入っていない人はサイコロの ID を聞けない", () =>
@@ -200,8 +198,8 @@ describe("場面2 とても長い字は、整える前に断る", () => {
     db.tx(async () => {
       const a = await db.newUser();
       const huge = "あ".repeat(100_000);
-      const { rows } = await db.as(a, () => db.query<{ r: { nickname: string } }>("select public.check_name($1, 'abc') as r", [huge]));
-      expect(rows[0].r.nickname).toBe("nickname_long");
+      const checked = await db.as(a, () => db.answer<Checked>("select public.check_name($1, 'abc')", [huge]));
+      expect(checked.nickname).toBe("nickname_long");
     }));
 });
 

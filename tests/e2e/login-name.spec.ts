@@ -558,9 +558,15 @@ test("名前を作る画面を2枚開いても、先に作った名前を、後�
   await tab.goto("/name");
   await createName(tab, "先の名前", "saki_no");
 
-  await createName(page, "あとの名前", "ato_no");
-  await expect(page.getByText("先の名前", { exact: true })).toBeVisible();
-  await expect(page.getByText("@saki_no", { exact: true })).toBeVisible();
+  await page.getByLabel("呼び名", { exact: true }).fill("あとの名前");
+  await page.getByLabel("ID", { exact: true }).fill("ato_no");
+  await page.getByRole("button", { name: "はじめる" }).click();
+  // 黙って捨てず、もうある事を知らせて、変える画面へ行けるようにする
+  await expect(page.getByText("名前は、もう作ってあります")).toBeVisible();
+  await page.getByRole("link", { name: "変える" }).click();
+  await expect(page).toHaveURL(/\/me\/edit$/);
+  await expect(page.getByLabel("呼び名", { exact: true })).toHaveValue("先の名前");
+  await expect(page.getByLabel("ID", { exact: true })).toHaveValue("saki_no");
 });
 
 test("保存の返事を待つ間は、欄もサイコロも動かせない（打った字が黙って消えないように）", async ({ page }) => {
@@ -589,4 +595,235 @@ test("サイコロで決まった呼び名と ID を、読み上げに知らせ�
   await page.getByRole("button", { name: "ID をサイコロで決める" }).click();
   await expect(handle).not.toHaveValue("");
   await expect(status).toHaveText(`ID：${await handle.inputValue()}`);
+});
+
+// ── 印の更新と、Supabase の障害 ─────────────────────────
+
+const AUTH_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
+
+async function authCookies(context: BrowserContext) {
+  return (await context.cookies()).filter((c) => AUTH_COOKIE.test(c.name)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 1時間たって、ログインの印が切れたのと同じ形にする（印の中の「いつまで」を過ぎた時刻に書き換える） */
+async function expireSession(context: BrowserContext) {
+  const cookies = await authCookies(context);
+  const joined = cookies.map((c) => c.value).join("");
+  const session = JSON.parse(Buffer.from(joined.replace(/^base64-/, ""), "base64url").toString("utf8"));
+  session.expires_at = Math.floor(Date.now() / 1000) - 60;
+  const value = `base64-${Buffer.from(JSON.stringify(session)).toString("base64url")}`;
+  expect(value.length).toBeLessThan(3180);
+  const [first] = cookies;
+  await context.clearCookies({ name: AUTH_COOKIE });
+  await context.addCookies([{ ...first, name: first.name.replace(/\.\d+$/, ""), value }]);
+}
+
+test("印が切れて戻ってきたら、新しい印に替えて、入ったまま続けられる", async ({ page, context, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await expireSession(context);
+  const [old] = await authCookies(context);
+
+  await page.goto("/me");
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+  const renewed = await authCookies(context);
+  expect(renewed.map((c) => c.value).join("")).not.toBe(old.value);
+  for (const c of renewed) {
+    expect(c, c.name).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/" });
+    // 閉じても残る（30日より長い）
+    expect(c.expires, c.name).toBeGreaterThan(Date.now() / 1000 + 30 * 24 * 3600);
+  }
+  expect((await (await request.get(`${MOCK}/__mock/state`)).json()).refreshes).toBe(1);
+  await page.reload();
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+});
+
+for (const as of ["limit", "down"] as const) {
+  test(`印の更新だけが断られた時（${as}）は、くり返さず、印を残して読み込み直しを出す`, async ({ page, context, request }) => {
+    await signIn(page);
+    await createName(page, "月夜のしおり", "tsukiyo_shiori");
+    await expireSession(context);
+    const before = await authCookies(context);
+    await request.get(`${MOCK}/__mock/token?as=${as}`);
+
+    await page.goto("/me");
+    await expect(page.getByText("うまく読み込めませんでした")).toBeVisible();
+    expect(await authCookies(context)).toEqual(before);
+    // 更新を頼むのは、画面を1つ開くごとに1回だけ
+    expect((await (await request.get(`${MOCK}/__mock/state`)).json()).refreshes).toBe(1);
+
+    await request.get(`${MOCK}/__mock/token?as=ok`);
+    await page.getByRole("button", { name: "もう一度読み込む" }).click();
+    await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+    problems = [];
+  });
+}
+
+test("印が切れた人でも、Supabase に届かない時にログアウトできる", async ({ page, context, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await expireSession(context);
+  await request.get(`${MOCK}/__mock/down?on=1`);
+  await page.goto("/me");
+  await page.getByRole("button", { name: "ログアウトして入口へ" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
+  expect(await authCookies(context)).toEqual([]);
+  problems = [];
+});
+
+for (const expired of [true, false]) {
+  test(`Supabase が返事をしない時も、10秒たたずに読み込み直しを出す（印が${expired ? "切れた" : "生きている"}人）`, async ({
+    page,
+    context,
+    request,
+  }) => {
+    await signIn(page);
+    await createName(page, "月夜のしおり", "tsukiyo_shiori");
+    if (expired) await expireSession(context);
+    await request.get(`${MOCK}/__mock/hang?on=1`);
+    const start = Date.now();
+    await page.goto("/me");
+    await expect(page.getByText("うまく読み込めませんでした")).toBeVisible();
+    expect(Date.now() - start).toBeLessThan(10_000);
+    expect(await authCookies(context)).not.toEqual([]);
+    problems = [];
+  });
+}
+
+test("印は新しくできたのに、その後が届かなかった時も、新しい印を渡す", async ({ page, context, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await expireSession(context);
+  const [old] = await authCookies(context);
+  await request.get(`${MOCK}/__mock/hang?on=user`);
+  await page.goto("/me");
+  await expect(page.getByText("うまく読み込めませんでした")).toBeVisible();
+  expect((await authCookies(context)).map((c) => c.value).join("")).not.toBe(old.value);
+
+  await request.get(`${MOCK}/__mock/hang?on=0`);
+  await page.getByRole("button", { name: "もう一度読み込む" }).click();
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+  problems = [];
+});
+
+test("外から「届かない」の印を付けて来ても、画面はふつうに開く", async ({ page }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.setExtraHTTPHeaders({ "x-supabase-unreachable": "1" });
+  await page.goto("/me");
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+});
+
+// ── 変えた名前が、黙って戻る・捨てられる事がない ──────────────
+
+test("前から開いていた編集の画面で呼び名だけ変えても、ほかのタブで変えた ID は戻らない", async ({ page, context }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.goto("/me/edit");
+
+  const tab = await context.newPage();
+  await tab.goto("/me/edit");
+  await tab.getByLabel("ID", { exact: true }).fill("atarashii_id");
+  await tab.getByRole("button", { name: "変える" }).click();
+  await expect(tab.getByText("@atarashii_id", { exact: true })).toBeVisible();
+
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page.getByText("雨の日の文庫", { exact: true })).toBeVisible();
+  await expect(page.getByText("@atarashii_id", { exact: true })).toBeVisible();
+});
+
+test("変えた後に「戻る」を押すと、編集の画面には、変えた後の名前が入っている", async ({ page }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page.getByText("雨の日の文庫", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me\/edit$/);
+  await expect(page.getByLabel("呼び名", { exact: true })).toHaveValue("雨の日の文庫");
+});
+
+test("保存の返事だけが届かなかった時、同じ名前でやり直せば進み、直した名前なら、もうある事を知らせる", async ({ page, request }) => {
+  await signIn(page);
+  await request.get(`${MOCK}/__mock/lose-save-answer`);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByText("うまくいきませんでした")).toBeVisible();
+
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByText("名前は、もう作ってあります")).toBeVisible();
+
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+});
+
+// ── 入口へ直に戻された時・キー・読み上げ ──────────────────
+
+test("戻り先が合わずに入口へ戻された時も、黙ったままにしない", async ({ page }) => {
+  await page.goto("/?code=00000000-0000-0000-0000-000000000000");
+  await expect(page.getByText("うまく入れませんでした。もう一度お試しください")).toBeVisible();
+  await page.goto("/?error=access_denied&error_code=signup_disabled");
+  await expect(page).toHaveURL(/\/\?e=invite$/);
+  await expect(page.getByText("いまは招待した人だけが入れます")).toBeVisible();
+});
+
+test("呼び名の欄の「次へ」は、保存せずに ID の欄へ移す。変換を決める Enter では動かない", async ({ page }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.goto("/me/edit");
+  const nickname = page.getByLabel("呼び名", { exact: true });
+  await nickname.fill("雨の日の文庫");
+  await nickname.evaluate((el) =>
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })),
+  );
+  await expect(nickname).toBeFocused();
+  await nickname.press("Enter");
+  await expect(page.getByLabel("ID", { exact: true })).toBeFocused();
+  await page.waitForTimeout(600);
+  await expect(page).toHaveURL(/\/me\/edit$/);
+  // ID の欄の「完了」は、これまで通り保存する
+  await page.getByLabel("ID", { exact: true }).press("Enter");
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("雨の日の文庫", { exact: true })).toBeVisible();
+});
+
+test("画面ごとに題名が付き、失敗の画面は読み上げに知らせる", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("BookTown");
+  await signIn(page);
+  await expect(page).toHaveTitle("名前を作る｜BookTown");
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await expect(page).toHaveTitle("わたし｜BookTown");
+  await page.getByRole("link", { name: "呼び名と ID を変える" }).click();
+  await expect(page).toHaveTitle("呼び名と ID を変える｜BookTown");
+  await request.get(`${MOCK}/__mock/down?on=1`);
+  await page.goto("/me");
+  await expect(page.getByRole("alert").filter({ hasText: "うまく読み込めませんでした" })).toBeVisible();
+  problems = [];
+});
+
+test("押した後の待つ間も今いる所は消えず、欄の問題が返ったらその欄へ移る", async ({ page, request }) => {
+  await signIn(page);
+  await request.get(`${MOCK}/__mock/limit?on=check`);
+  await page.getByLabel("呼び名", { exact: true }).fill("しおり");
+  await page.getByLabel("ID", { exact: true }).fill("taken_id");
+  await page.waitForTimeout(600);
+  await page.route("**/name", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  const submit = page.getByRole("button", { name: "はじめる" });
+  await submit.press("Enter");
+  await expect(submit).toHaveAttribute("aria-disabled", "true");
+  await expect(submit).toBeFocused();
+  await expect(page.locator(".slow")).toBeVisible();
+  await expect(page.getByText("この ID は使われています")).toBeVisible();
+  await expect(page.getByLabel("ID", { exact: true })).toBeFocused();
 });
