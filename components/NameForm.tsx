@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { checkName, rollHandle, saveName } from "@/app/actions";
 import { rollNickname, type Rolled } from "@/lib/names/dice";
 import {
+  HANDLE_MAX,
+  HANDLE_MIN,
   MESSAGES,
   cleanNickname,
   handleProblem,
@@ -250,7 +252,7 @@ export default function NameForm({
         </button>
       </div>
       <p id="handle-message" className={shownHandle ? "hint error" : "hint"} aria-live="polite">
-        {shownHandle ? MESSAGES[shownHandle] : "英字・数字・_ で3〜20字"}
+        {shownHandle ? MESSAGES[shownHandle] : `英字・数字・_ で${HANDLE_MIN}〜${HANDLE_MAX}字`}
       </p>
 
       <div className="submit">
