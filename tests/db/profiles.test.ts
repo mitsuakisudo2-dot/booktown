@@ -44,6 +44,38 @@ describe("場面1 ID は1人に1つ", () => {
       expect(rows).toEqual([{ handle: "second_one" }]);
     }));
 
+  it("初めて作る画面からの保存は、先に作った名前を書き換えない（同時に来ても）", async () => {
+    const save = "select public.save_name($1, $2, first => true) as r";
+    const setup = await Db.open();
+    const one = await Db.open();
+    const two = await Db.open();
+    const a = await setup.newUser();
+    try {
+      const create = async (conn: Db, nickname: string, handle: string) => {
+        await conn.query("begin");
+        await conn.query("set local role authenticated");
+        await conn.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: a.id, role: "authenticated" })]);
+        return (await conn.query<{ r: unknown }>(save, [nickname, handle])).rows[0].r;
+      };
+      expect(await create(one, "先の名前", "saki_no")).toEqual({ problem: null });
+      const second = create(two, "あとの名前", "ato_no");
+      await one.query("commit");
+      expect(await second).toEqual({ problem: null });
+      await two.query("commit");
+      const { rows } = await setup.query("select nickname, handle from public.profiles where user_id = $1", [a.id]);
+      expect(rows).toEqual([{ nickname: "先の名前", handle: "saki_no" }]);
+      // 変える画面からの保存は、書き換える
+      await setup.tx(async () => {
+        expect(await setup.saveName(a, "あとの名前", "ato_no")).toBeNull();
+        const after = await setup.query("select nickname, handle from public.profiles where user_id = $1", [a.id]);
+        expect(after.rows).toEqual([{ nickname: "あとの名前", handle: "ato_no" }]);
+      });
+    } finally {
+      await setup.query("delete from auth.users where id = $1", [a.id]);
+      await Promise.all([setup.close(), one.close(), two.close()]);
+    }
+  });
+
   it("2人が同時に同じ ID を取りに来ても、片方だけが入る", async () => {
     const setup = await Db.open();
     const one = await Db.open();
@@ -469,13 +501,17 @@ describe("場面8 運営になりすませない", () => {
     "unei",
     "unei_san",
     "x_unei",
+    "x_un_ei",
+    "my_u_nei",
+    "x_un_ei_2",
+    "x_un_ei01",
     "koushiki",
     "kosiki",
     "unnei",
     "un_ei",
     "u_nei",
   ];
-  const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei"];
+  const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei", "neko_une_ito", "ame_u_neiro"];
 
   it("運営に見える ID は断る", () =>
     db.tx(async () => {
@@ -582,7 +618,7 @@ describe("許しの形", () => {
         expect(await q(`has_column_privilege('authenticated', 'public.profiles', '${col}', '${p}')`), `${col} ${p}`).toBe(false);
       }
     }
-    expect(await q("has_function_privilege('authenticated', 'public.save_name(text, text)', 'execute')")).toBe(true);
+    expect(await q("has_function_privilege('authenticated', 'public.save_name(text, text, boolean)', 'execute')")).toBe(true);
   });
 
   it("public のどの表にも RLS が付き、入っていない人への許しが無い（この先の表も）", async () => {

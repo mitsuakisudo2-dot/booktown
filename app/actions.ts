@@ -121,17 +121,26 @@ export async function rollHandle(reading: unknown): Promise<{ handle: string } |
   return { error: "failed" };
 }
 
-type SaveResult = { problems: Problems } | Failure;
+type SaveResult = { problems: Problems } | Failure | { error: "switched" };
 
-/** 名前を保存する。初めてなら作り、あれば直す。うまくいけば「わたし」へ */
-export async function saveName(nickname: unknown, handle: unknown): Promise<SaveResult> {
+/**
+ * 名前を保存する。うまくいけば「わたし」へ。
+ * owner は、その画面を開いた時に入っていた人。別のタブで入り直して人が替わっていたら、今の人の名前を書き換えずに断る。
+ * first は、初めて作る画面からの保存か。もう名前があれば書き換えず、先に作った名前を残す。
+ */
+export async function saveName(nickname: unknown, handle: unknown, owner: unknown, first: unknown): Promise<SaveResult> {
   const supabase = await createClient();
   const user = await whoIsIn(supabase, "saveName");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
+  if (owner !== user.id) return { error: "switched" };
 
   // 作るのも直すのも、データの置き場の側の1つの関数で（断られた保存も回数に入る）
-  const { data, error } = await supabase.rpc("save_name", { nickname: text(nickname), handle: text(handle) });
+  const { data, error } = await supabase.rpc("save_name", {
+    nickname: text(nickname),
+    handle: text(handle),
+    first: first === true,
+  });
   if (tooMany(error)) {
     logFailure("saveName", error);
     return { error: "too_many" };

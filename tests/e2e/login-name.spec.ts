@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 // 画面を通しで触る確かめ。見せかけの Supabase（tests/e2e/mock-supabase.ts）を相手にする。
 // 名前の決まりそのものは tests/db で確かめ、ここでは画面の動きと守りを見る。
@@ -6,23 +6,36 @@ import { expect, test, type Page } from "@playwright/test";
 const MOCK = "http://127.0.0.1:54399";
 const SHOTS = "e2e-screens";
 
-test.beforeEach(async ({ page, request }) => {
-  await request.get(`${MOCK}/__mock/reset`);
-  // 守り（CSP）に止められた物や、画面の失敗が無いかを、どの確かめでも見張る
-  const problems: string[] = [];
-  page.on("console", (m) => {
+// 守り（CSP）に止められた物や、画面の失敗が無いかを、どの確かめでも見張る。
+// ブラウザの入れ物（context）に付けて、あとから開いた画面も全部見る
+let problems: string[] = [];
+
+function watch(context: BrowserContext) {
+  context.on("console", (m) => {
     if (m.type() === "error") problems.push(m.text());
   });
-  page.on("pageerror", (e) => problems.push(String(e)));
-  page.on("dialog", (d) => {
+  context.on("weberror", (e) => problems.push(String(e.error())));
+  context.on("dialog", (d) => {
     problems.push(`ダイアログが出た：${d.message()}`);
     void d.dismiss();
   });
-  (page as Page & { problems: string[] }).problems = problems;
+}
+
+/** 別のブラウザ（アプリの中の画面など）のふりをした入れ物。見張りも付ける */
+async function openAs(browser: Browser, userAgent: string): Promise<BrowserContext> {
+  const context = await browser.newContext({ userAgent });
+  watch(context);
+  return context;
+}
+
+test.beforeEach(async ({ context, request }) => {
+  await request.get(`${MOCK}/__mock/reset`);
+  problems = [];
+  watch(context);
 });
 
-test.afterEach(async ({ page }) => {
-  expect((page as Page & { problems: string[] }).problems).toEqual([]);
+test.afterEach(() => {
+  expect(problems).toEqual([]);
 });
 
 async function signIn(page: Page) {
@@ -201,10 +214,7 @@ test("どの画面にも守りの返事（CSP など）が付く", async ({ page
     expect(headers["referrer-policy"]).toBe("same-origin");
   }
   // 見つからないページは、ブラウザが「404 が返った」とコンソールに書くので、それだけは外す
-  const problems = (page as Page & { problems: string[] }).problems;
-  const rest = problems.filter((p) => !p.includes("status of 404"));
-  problems.length = 0;
-  problems.push(...rest);
+  problems = problems.filter((p) => !p.includes("status of 404"));
 });
 
 test("Google から戻る所は、ほかの場所へ飛ばされない", async ({ page }) => {
@@ -300,7 +310,7 @@ test("画面を開く時に Supabase に届かなければ、入口へ戻さず�
   await page.getByRole("button", { name: "もう一度読み込む" }).click();
   await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
   // 失敗の知らせは画面のコンソールにも出るので、この確かめでは見張りから外す
-  (page as Page & { problems: string[] }).problems.length = 0;
+  problems = [];
 });
 
 test("読み込みの失敗が続いても、ログアウトして入口へ出られる", async ({ page, request }) => {
@@ -314,7 +324,7 @@ test("読み込みの失敗が続いても、ログアウトして入口へ出�
   await expect(page.getByRole("button", { name: "Google で入る" })).toBeVisible();
   const cookies = await page.context().cookies();
   expect(cookies.filter((c) => c.name.startsWith("sb-"))).toEqual([]);
-  (page as Page & { problems: string[] }).problems.length = 0;
+  problems = [];
 });
 
 test("名前を作る途中でログインが切れたら、入口で知らせる", async ({ page, request }) => {
@@ -326,7 +336,7 @@ test("名前を作る途中でログインが切れたら、入口で知らせ�
   await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
   await expect(page).toHaveURL(/\/\?e=expired$/);
   await expect(page.getByText("ログインが切れました。もう一度入ってください")).toBeVisible();
-  (page as Page & { problems: string[] }).problems.length = 0;
+  problems = [];
 });
 
 test("場面8 アプリの住所とぶつかる ID は、その場で知らせる", async ({ page }) => {
@@ -354,7 +364,7 @@ test("回数の上限に当たったら、少し止めている事を知らせ�
   await page.getByRole("button", { name: "はじめる" }).click();
   await expect(page).toHaveURL(/\/me$/);
   // 429 の返事はブラウザのコンソールにも出ないが、念のため見張りを空にする
-  (page as Page & { problems: string[] }).problems.length = 0;
+  problems = [];
 });
 
 test("打っている途中の確かめが回数の上限に当たっても、知らせは出さず、保存の時に確かめる", async ({ page, request }) => {
@@ -392,9 +402,10 @@ test("打っている途中の確かめを止めていた間が明けたら、�
 });
 
 test("iPhone のアプリの中の画面（Safari の版の印が無い）でも知らせる", async ({ browser }) => {
-  const context = await browser.newContext({
-    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-  });
+  const context = await openAs(
+    browser,
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+  );
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
@@ -422,9 +433,10 @@ test("Google から戻る所の返事は、途中で保存させない", async (
 });
 
 test("LINE などのアプリの中の画面で開いたら、Safari や Chrome で開くよう知らせる", async ({ browser }) => {
-  const context = await browser.newContext({
-    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.20.0",
-  });
+  const context = await openAs(
+    browser,
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.20.0",
+  );
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByText("LINE の中の画面では、Google で入れない事があります")).toBeVisible();
@@ -437,10 +449,10 @@ test("LINE などのアプリの中の画面で開いたら、Safari や Chrome 
 });
 
 test("Android のアプリの中の画面でも知らせ、LINE のほかでは外で開くリンクは出さない", async ({ browser }) => {
-  const context = await browser.newContext({
-    userAgent:
-      "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
-  });
+  const context = await openAs(
+    browser,
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
+  );
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByText("アプリの中の画面では、Google で入れない事があります。Safari や Chrome で開いてください")).toBeVisible();
@@ -475,10 +487,7 @@ test("拡大して狭くなった時（幅 280）も、どの画面も横には�
   await page.goto("/me/edit");
   expect(await wide(), "/me/edit").toBeLessThanOrEqual(280);
   // 見つからないページの 404 はコンソールにも出るので外す
-  const problems = (page as Page & { problems: string[] }).problems;
-  const rest = problems.filter((p) => !p.includes("status of 404"));
-  problems.length = 0;
-  problems.push(...rest);
+  problems = problems.filter((p) => !p.includes("status of 404"));
 });
 
 
@@ -506,4 +515,74 @@ test("ID のサイコロの返事を待つ間に打った ID は、消えない"
 test("Supabase が入口へ直に戻した時も、入れなかった事を知らせる", async ({ page }) => {
   await page.goto("/?error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+parameter+is+invalid");
   await expect(page.getByText("うまく入れませんでした。もう一度お試しください")).toBeVisible();
+});
+
+test("ほかのタブで別のアカウントに入り直した後、前の人の画面から保存しても、今の人の名前は変わらない", async ({ page, context, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.goto("/me/edit");
+  // 開いてすぐの確かめが終わるのを待つ（ログアウトの間に聞くと、入口へ戻されるため）
+  await page.waitForTimeout(800);
+
+  // 同じブラウザの別のタブで、ログアウトして別の人で入る
+  const tab = await context.newPage();
+  await tab.goto("/me");
+  await tab.getByRole("button", { name: "ログアウト" }).click();
+  await expect(tab).toHaveURL(/\/$/);
+  await request.get(`${MOCK}/__mock/next-login?as=other`);
+  await signIn(tab);
+  await expect(tab.getByText("先にいる人", { exact: true })).toBeVisible();
+
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByLabel("ID", { exact: true }).fill("amenohi_bunko");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page.getByText("ほかのアカウントに入り直したので、保存していません")).toBeVisible();
+  await tab.reload();
+  await expect(tab.getByText("先にいる人", { exact: true })).toBeVisible();
+  await expect(tab.getByText("@taken_id", { exact: true })).toBeVisible();
+
+  // 「開き直す」で、今の人の画面へ
+  await page.getByRole("link", { name: "開き直す" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("先にいる人", { exact: true })).toBeVisible();
+});
+
+test("名前を作る画面を2枚開いても、先に作った名前を、後の画面が書き換えない", async ({ page, context }) => {
+  await signIn(page);
+  await expect(page).toHaveURL(/\/name$/);
+  const tab = await context.newPage();
+  await tab.goto("/name");
+  await createName(tab, "先の名前", "saki_no");
+
+  await createName(page, "あとの名前", "ato_no");
+  await expect(page.getByText("先の名前", { exact: true })).toBeVisible();
+  await expect(page.getByText("@saki_no", { exact: true })).toBeVisible();
+});
+
+test("保存の返事を待つ間は、欄もサイコロも動かせない（打った字が黙って消えないように）", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByLabel("ID", { exact: true }).fill("tsukiyo_shiori");
+  await page.waitForTimeout(600);
+  await page.route("**/name", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "はじめる" }).click();
+  await expect(page.getByLabel("呼び名", { exact: true })).not.toBeEditable();
+  await expect(page.getByLabel("ID", { exact: true })).not.toBeEditable();
+  await expect(page.getByRole("button", { name: "呼び名をサイコロで決める" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "ID をサイコロで決める" })).toBeDisabled();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("サイコロで決まった呼び名と ID を、読み上げに知らせる", async ({ page }) => {
+  await signIn(page);
+  const status = page.getByRole("status");
+  await page.getByRole("button", { name: "呼び名をサイコロで決める" }).click();
+  await expect(status).toHaveText(`呼び名：${await page.getByLabel("呼び名", { exact: true }).inputValue()}`);
+  const handle = page.getByLabel("ID", { exact: true });
+  await page.getByRole("button", { name: "ID をサイコロで決める" }).click();
+  await expect(handle).not.toHaveValue("");
+  await expect(status).toHaveText(`ID：${await handle.inputValue()}`);
 });
