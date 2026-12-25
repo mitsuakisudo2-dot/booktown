@@ -45,7 +45,6 @@ describe("場面1 ID は1人に1つ", () => {
     }));
 
   it("初めて作る画面からの保存は、先に作った名前を書き換えない（同時に来ても）", async () => {
-    const save = "select public.save_name($1, $2, first => true) as r";
     const setup = await Db.open();
     const one = await Db.open();
     const two = await Db.open();
@@ -55,12 +54,14 @@ describe("場面1 ID は1人に1つ", () => {
         await conn.query("begin");
         await conn.query("set local role authenticated");
         await conn.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: a.id, role: "authenticated" })]);
-        return (await conn.query<{ r: unknown }>(save, [nickname, handle])).rows[0].r;
+        return conn.answer("select public.save_name($1, $2, first => true)", [nickname, handle]);
       };
       expect(await create(one, "先の名前", "saki_no")).toEqual({ problem: null });
       const second = create(two, "あとの名前", "ato_no");
+      await setup.waitUntilBlocked(two);
       await one.query("commit");
-      expect(await second).toEqual({ problem: null });
+      // 黙って捨てず、もうある事を返す
+      expect(await second).toEqual({ problem: "already_made" });
       await two.query("commit");
       const { rows } = await setup.query("select nickname, handle from public.profiles where user_id = $1", [a.id]);
       expect(rows).toEqual([{ nickname: "先の名前", handle: "saki_no" }]);
@@ -76,6 +77,34 @@ describe("場面1 ID は1人に1つ", () => {
     }
   });
 
+  it("初めて作る画面からの保存が、もうある名前と同じなら、できた事にする（返事だけ届かなかったやり直し）", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "月夜のしおり", "tsukiyo_shiori");
+      const again = (nickname: string, handle: string) =>
+        db.as(a, () => db.answer("select public.save_name($1, $2, first => true)", [nickname, handle]));
+      expect(await again(" 月夜のしおり ", "ＴＳＵＫＩＹＯ_shiori")).toEqual({ problem: null });
+      expect(await again("月夜のしおり", "ato_no")).toEqual({ problem: "already_made" });
+      expect(await again("あとの名前", "tsukiyo_shiori")).toEqual({ problem: "already_made" });
+    }));
+
+  it("変えない欄（null）は、今の値のまま残り、確かめでも知らせない", () =>
+    db.tx(async () => {
+      const a = await db.newUser();
+      await db.createName(a, "月夜のしおり", "tsukiyo_shiori");
+      const save = (nickname: string | null, handle: string | null) =>
+        db.as(a, () => db.answer("select public.save_name($1, $2)", [nickname, handle]));
+      const now = async () => (await db.query("select nickname, handle from public.profiles where user_id = $1", [a.id])).rows[0];
+      expect(await save("雨の日の文庫", null)).toEqual({ problem: null });
+      expect(await now()).toEqual({ nickname: "雨の日の文庫", handle: "tsukiyo_shiori" });
+      expect(await save(null, "amenohi")).toEqual({ problem: null });
+      expect(await now()).toEqual({ nickname: "雨の日の文庫", handle: "amenohi" });
+      expect(await db.as(a, () => db.answer("select public.check_name(null, null)"))).toEqual({ nickname: null, handle: null });
+      // 名前がまだ無い人は、空のままでは作れない
+      const b = await db.newUser();
+      expect(await db.as(b, () => db.answer("select public.save_name(null, 'karappo')"))).toEqual({ problem: "nickname_empty" });
+    }));
+
   it("2人が同時に同じ ID を取りに来ても、片方だけが入る", async () => {
     const setup = await Db.open();
     const one = await Db.open();
@@ -87,11 +116,11 @@ describe("場面1 ID は1人に1つ", () => {
         await conn.query("begin");
         await conn.query("set local role authenticated");
         await conn.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: who.id, role: "authenticated" })]);
-        const { rows } = await conn.query<{ r: { problem: string | null } }>("select public.save_name('同時', 'same_time') as r");
-        return rows[0].r.problem;
+        return (await conn.answer<{ problem: string | null }>("select public.save_name('同時', 'same_time')")).problem;
       };
       expect(await claim(one, a)).toBeNull();
       const second = claim(two, b);
+      await setup.waitUntilBlocked(two);
       await one.query("commit");
       expect(await second).toBe("handle_taken");
       await two.query("rollback");
@@ -311,10 +340,8 @@ describe("場面4 ログインの情報は、ほかの人に見えない", () =>
       const a = await db.newUser();
       const b = await db.newUser();
       await db.createName(a, "しおり", "shiori");
-      const { rows } = await db.as(b, () => db.query<{ r: Record<string, unknown> }>("select public.check_name('文庫', 'SHIORI') as r"));
-      expect(rows[0].r).toEqual({ nickname: null, handle: "handle_taken" });
-      const mine = await db.as(a, () => db.query<{ r: Record<string, unknown> }>("select public.check_name('しおり', 'shiori') as r"));
-      expect(mine.rows[0].r).toEqual({ nickname: null, handle: null });
+      expect(await db.as(b, () => db.answer("select public.check_name('文庫', 'SHIORI')"))).toEqual({ nickname: null, handle: "handle_taken" });
+      expect(await db.as(a, () => db.answer("select public.check_name('しおり', 'shiori')"))).toEqual({ nickname: null, handle: null });
     }));
 });
 
@@ -479,8 +506,8 @@ describe("場面8 運営になりすませない", () => {
       const a = await db.newUser();
       await db.as(a, async () => {
         for (const n of fine) {
-          const { rows } = await db.query<{ r: { nickname: string | null } }>("select public.check_name($1, 'abc') as r", [n]);
-          expect(rows[0].r.nickname, n).toBeNull();
+          const checked = await db.answer<{ nickname: string | null }>("select public.check_name($1, 'abc')", [n]);
+          expect(checked.nickname, n).toBeNull();
         }
       });
     }));
@@ -530,8 +557,8 @@ describe("場面8 運営になりすませない", () => {
       const a = await db.newUser();
       await db.as(a, async () => {
         for (const h of fineHandles) {
-          const { rows } = await db.query<{ r: { handle: string | null } }>("select public.check_name('x', $1) as r", [h]);
-          expect(rows[0].r.handle, h).toBeNull();
+          const checked = await db.answer<{ handle: string | null }>("select public.check_name('x', $1)", [h]);
+          expect(checked.handle, h).toBeNull();
         }
       });
     }));
@@ -580,10 +607,10 @@ describe("サイコロの言葉", () => {
       for (const m of MOODS) {
         for (const b of BOOKS) {
           await db.resetTurns(a);
-          const { rows } = await db.as(a, () =>
-            db.query<{ r: unknown }>("select public.check_name($1, $2) as r", [m.word + b.word, `${m.reading}_${b.reading}`]),
+          const checked = await db.as(a, () =>
+            db.answer("select public.check_name($1, $2)", [m.word + b.word, `${m.reading}_${b.reading}`]),
           );
-          expect(rows[0].r, m.word + b.word).toEqual({ nickname: null, handle: null });
+          expect(checked, m.word + b.word).toEqual({ nickname: null, handle: null });
         }
       }
     }));
@@ -622,6 +649,14 @@ describe("許しの形", () => {
       }
     }
     expect(await q("has_function_privilege('authenticated', 'public.save_name(text, text, boolean)', 'execute')")).toBe(true);
+  });
+
+  it("API から呼べる関数は、どれも本体に何も返さない（数えた回数が、頼み方に左右されないように）", async () => {
+    const { rows } = await db.query<{ name: string }>(
+      `select p.oid::regprocedure::text as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.prorettype <> 'void'::regtype and has_function_privilege('authenticated', p.oid, 'execute')`,
+    );
+    expect(rows).toEqual([]);
   });
 
   it("public のどの表にも RLS が付き、入っていない人への許しが無い（この先の表も）", async () => {

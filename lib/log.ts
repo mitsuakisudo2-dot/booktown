@@ -5,10 +5,24 @@
 
 const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 
-export function logFailure(where: string, error?: unknown): void {
+export type FailureKind = { code?: string; status?: number; name?: string };
+
+/** 失敗から、記録に書いてよい所だけを取り出す */
+export function describeFailure(error: unknown): FailureKind {
   const e = (typeof error === "object" && error !== null ? error : {}) as Record<string, unknown>;
-  const code = typeof e.code === "string" && CODE.test(e.code) ? e.code : undefined;
-  const status = typeof e.status === "number" ? e.status : undefined;
-  const name = typeof e.name === "string" && CODE.test(e.name) ? e.name : undefined;
-  console.error(JSON.stringify({ failure: where, code, status, name }));
+  return {
+    code: typeof e.code === "string" && CODE.test(e.code) ? e.code : undefined,
+    status: typeof e.status === "number" ? e.status : undefined,
+    name: typeof e.name === "string" && CODE.test(e.name) ? e.name : undefined,
+  };
+}
+
+export function logFailure(where: string, error?: unknown): void {
+  console.error(JSON.stringify({ failure: where, ...describeFailure(error) }));
+}
+
+/** 投げ直す失敗。元の失敗の種類（符号と番号）だけを引き継ぐ */
+export function failureOf(message: string, error: unknown): Error {
+  const kind = Object.entries(describeFailure(error)).filter(([, v]) => v !== undefined);
+  return Object.assign(new Error(message), Object.fromEntries(kind));
 }

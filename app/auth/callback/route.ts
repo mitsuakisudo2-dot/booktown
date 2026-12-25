@@ -14,7 +14,10 @@ export async function GET(request: NextRequest) {
     return response;
   };
 
-  if (params.get("error_code") === "signup_disabled") return to("/?e=invite");
+  if (params.get("error_code") === "signup_disabled") {
+    logFailure("callback.provider", { code: "signup_disabled" });
+    return to("/?e=invite");
+  }
   if (params.has("error")) {
     // 届いた文は記録に写さない。符号の形をしている時だけ、その種類を残す
     logFailure("callback.provider", { code: params.get("error_code") ?? params.get("error") });

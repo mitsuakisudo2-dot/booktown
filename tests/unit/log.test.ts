@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { logFailure } from "@/lib/log";
+import { failureOf, logFailure } from "@/lib/log";
 
 // 失敗の記録には、種類の符号と返事の番号だけを書き、届いた文や人の情報は書かない（場面7）
 
@@ -27,5 +27,12 @@ describe("失敗の記録", () => {
   it("失敗の中身が無くても落ちない", () => {
     expect(JSON.parse(written())).toEqual({ failure: "場所" });
     expect(JSON.parse(written("ただの文"))).toEqual({ failure: "場所" });
+  });
+
+  it("投げ直した失敗にも、元の失敗の種類と番号だけが残る", () => {
+    const thrown = failureOf("名前を読めませんでした", { code: "PGRST301", status: 503, message: "a@example.com", details: "x" });
+    expect(thrown.message).toBe("名前を読めませんでした");
+    expect(JSON.parse(written(thrown))).toEqual({ failure: "場所", code: "PGRST301", status: 503, name: "Error" });
+    expect(JSON.stringify(Object.entries(thrown))).not.toContain("example.com");
   });
 });

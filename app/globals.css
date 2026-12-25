@@ -170,7 +170,7 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled="true"]) {
   transform: scale(0.96);
 }
 
@@ -182,7 +182,8 @@ a {
   min-height: 48px;
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
@@ -210,6 +211,17 @@ a {
   font-size: var(--t-meta);
   color: var(--ink-2);
   text-align: center;
+}
+
+/* 待つ間の知らせ。すぐ終わる時に一瞬だけ出て消えないよう、1秒たってから出す */
+.slow {
+  animation: slow-in 0s 1s both;
+}
+
+@keyframes slow-in {
+  from {
+    visibility: hidden;
+  }
 }
 
 .error {
@@ -305,11 +317,11 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.dice:active:not(:disabled) {
+.dice:active:not([aria-disabled="true"]) {
   transform: scale(0.96);
 }
 
-.dice:disabled {
+.dice[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }

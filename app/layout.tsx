@@ -5,7 +5,7 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "BookTown",
+  title: { default: "BookTown", template: "%s｜BookTown" },
   description: "本を通じて、人と出会う街。",
   // 作っている間は、探す仕組みに載せない
   robots: { index: false, follow: false },

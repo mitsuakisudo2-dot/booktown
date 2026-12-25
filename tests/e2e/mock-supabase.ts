@@ -21,6 +21,14 @@ let nextLogin: "invited" | "stranger" | "other" = "invited";
 let down = false;
 // 回数の上限に当たったふりをする。"all" は確かめと書き込みを全部、"check" は打っている途中の確かめだけを 429 にする
 let limited: false | "all" | "check" = false;
+// ログインの印（/token）の返事。"limit" は 429、"down" は 500、"hang" は返事をしない
+let tokenMode: "ok" | "limit" | "down" | "hang" = "ok";
+// "all" はどこからも返事をせず、"user" は「だれか」の確かめだけ返事をしない
+let hang: false | "all" | "user" = false;
+// true にすると、次の保存は中では済ませて、返事だけを落とす
+let loseSaveAnswer = false;
+// 印の更新を頼まれた回数
+let refreshes = 0;
 let invitedUser: User;
 let otherUser: User;
 
@@ -32,6 +40,10 @@ function reset() {
   nextLogin = "invited";
   down = false;
   limited = false;
+  tokenMode = "ok";
+  hang = false;
+  loseSaveAnswer = false;
+  refreshes = 0;
   invitedUser = { id: randomUUID(), email: "reader@example.com", invited: true };
   users.set(invitedUser.id, invitedUser);
   // ほかの人がすでに使っている ID
@@ -94,6 +106,12 @@ function send(res: ServerResponse, status: number, data?: unknown) {
   res.end(data === undefined ? "" : JSON.stringify(data));
 }
 
+/** 本物と同じく、データの置き場の関数の答えは、返事の頭に載せる（本体は空） */
+function answer(res: ServerResponse, data: unknown) {
+  res.writeHead(204, { "x-answer": JSON.stringify(data) });
+  res.end();
+}
+
 const OFFICIAL = /(booktown|ブックタウン|ぶっくたうん|運営|公式|スタッフ|admin|official|staff)/i;
 // 本物の一覧の一部（画面の確かめに要る分だけ）
 const SYSTEM = new Set(["settings", "login", "api", "search"]);
@@ -142,10 +160,25 @@ const server = createServer(async (req, res) => {
       down = url.searchParams.get("on") === "1";
       return send(res, 200, { ok: true });
     }
-    if (down) return send(res, 500, { code: 500, msg: "down", message: "down" });
-    if (path === "/__mock/state") {
-      return send(res, 200, { profiles: [...profiles.values()], sessions: sessions.size });
+    if (path === "/__mock/token") {
+      const as = url.searchParams.get("as");
+      tokenMode = as === "limit" || as === "down" || as === "hang" ? as : "ok";
+      return send(res, 200, { ok: true });
     }
+    if (path === "/__mock/hang") {
+      const on = url.searchParams.get("on");
+      hang = on === "1" ? "all" : on === "user" ? "user" : false;
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/__mock/lose-save-answer") {
+      loseSaveAnswer = true;
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/__mock/state") {
+      return send(res, 200, { profiles: [...profiles.values()], sessions: sessions.size, refreshes });
+    }
+    if (hang === "all" || (hang === "user" && path === "/auth/v1/user")) return;
+    if (down) return send(res, 500, { code: 500, msg: "down", message: "down" });
 
     // ── ログイン ──
     if (path === "/auth/v1/authorize") {
@@ -175,6 +208,12 @@ const server = createServer(async (req, res) => {
         return send(res, 200, makeSession(entry.userId));
       }
       if (grant === "refresh_token") {
+        refreshes += 1;
+        if (tokenMode === "hang") return;
+        if (tokenMode === "down") return send(res, 500, { code: 500, msg: "down" });
+        if (tokenMode === "limit") {
+          return send(res, 429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" });
+        }
         const found = [...sessions.entries()].find(([, s]) => s.refresh === input.refresh_token);
         if (!found) return send(res, 400, { code: 400, error_code: "refresh_token_not_found", msg: "invalid" });
         sessions.delete(found[0]);
@@ -217,24 +256,36 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/rest/v1/rpc/save_name" && req.method === "POST") {
         const input = await body(req);
-        // 本物と同じく、初めて作る画面からの保存は、もうある名前を書き換えない
-        if (input.first === true && profiles.has(who.userId)) return send(res, 200, { problem: null });
-        const { n, h, nicknameP, handleP } = problems(String(input.nickname ?? ""), String(input.handle ?? ""), who.userId);
+        // 本物と同じく、変えない欄（null）は今の値を残し、初めて作る画面からの保存は、もうある名前を書き換えない
+        const mine = profiles.get(who.userId);
+        const nickname = String(input.nickname ?? mine?.nickname ?? "");
+        const handle = String(input.handle ?? mine?.handle ?? "");
+        const { n, h, nicknameP, handleP } = problems(nickname, handle, who.userId);
+        if (input.first === true && mine) {
+          return answer(res, { problem: mine.nickname === n && mine.handle === h ? null : "already_made" });
+        }
         const problem = nicknameP ?? handleP;
         if (!problem) profiles.set(who.userId, { user_id: who.userId, nickname: n, handle: h });
-        return send(res, 200, { problem });
+        if (loseSaveAnswer) {
+          loseSaveAnswer = false;
+          return res.destroy();
+        }
+        return answer(res, { problem });
       }
       if (path === "/rest/v1/rpc/check_name" && req.method === "POST") {
         const input = await body(req);
         const { nicknameP, handleP } = problems(String(input.nickname ?? ""), String(input.handle ?? ""), who.userId);
-        return send(res, 200, { nickname: nicknameP, handle: handleP });
+        return answer(res, {
+          nickname: input.nickname === null ? null : nicknameP,
+          handle: input.handle === null ? null : handleP,
+        });
       }
       if (path === "/rest/v1/rpc/first_free_handle" && req.method === "POST") {
         const input = await body(req);
         const candidates = Array.isArray(input.candidates) ? input.candidates.map(String) : [];
-        if (candidates.length > 8) return send(res, 200, null);
+        if (candidates.length > 8) return answer(res, null);
         const free = candidates.find((c: string) => problems("x", c, who.userId).handleP === null) ?? null;
-        return send(res, 200, free);
+        return answer(res, free);
       }
     }
     send(res, 404, { message: "not found" });

@@ -13,12 +13,17 @@ if (!["127.0.0.1", "localhost"].includes(new URL(DATABASE_URL).hostname)) {
 export type Who = { id: string } | "anon";
 
 export class Db {
-  constructor(readonly client: pg.Client) {}
+  constructor(
+    readonly client: pg.Client,
+    /** 置き場の側での、この接続の番号 */
+    readonly pid: number,
+  ) {}
 
   static async open(): Promise<Db> {
     const client = new pg.Client({ connectionString: DATABASE_URL });
     await client.connect();
-    return new Db(client);
+    const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+    return new Db(client, rows[0].pid);
   }
 
   async close() {
@@ -73,6 +78,15 @@ export class Db {
     }
   }
 
+  /** 確かめ・サイコロ・保存の関数を呼び、返事の頭（X-Answer）に載る答えを返す */
+  async answer<T>(sql: string, params: unknown[] = []): Promise<T> {
+    await this.query("select set_config('response.headers', '', true)");
+    await this.query(sql, params);
+    const { rows } = await this.query<{ h: string }>("select current_setting('response.headers', true) as h");
+    const [header] = JSON.parse(rows[0].h) as { "X-Answer": string }[];
+    return JSON.parse(header["X-Answer"]) as T;
+  }
+
   /** 断られるはずの操作。断られた理由（Postgres のコードと文）を返す */
   async refused(who: Who, sql: string, params: unknown[] = []): Promise<{ code: string; message: string }> {
     try {
@@ -86,10 +100,10 @@ export class Db {
 
   /** アプリと同じ道（保存の関数）で名前を保存する。問題の名前を返す（保存できたら null） */
   async saveName(who: { id: string }, nickname: string, handle: string): Promise<string | null> {
-    const { rows } = await this.as(who, () =>
-      this.query<{ r: { problem: string | null } }>("select public.save_name($1, $2) as r", [nickname, handle]),
+    const { problem } = await this.as(who, () =>
+      this.answer<{ problem: string | null }>("select public.save_name($1, $2)", [nickname, handle]),
     );
-    return rows[0].r.problem;
+    return problem;
   }
 
   /** 保存できるはずの名前を保存し、保存した行を返す */
@@ -99,6 +113,19 @@ export class Db {
     return this.as(who, () =>
       this.query<{ nickname: string; handle: string }>("select nickname, handle from public.profiles where user_id = $1", [who.id]),
     );
+  }
+
+  /** 相手の接続が、ほかの人の書き込みが終わるのを待っている所まで進むのを待つ（同時の確かめが、本当に重なるように） */
+  async waitUntilBlocked(other: Db) {
+    for (let i = 0; i < 200; i++) {
+      const { rows } = await this.query<{ waiting: boolean }>(
+        "select wait_event_type = 'Lock' as waiting from pg_stat_activity where pid = $1",
+        [other.pid],
+      );
+      if (rows[0]?.waiting) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("相手の接続が待つ所まで進まなかった");
   }
 
   /** 回数の数を空ける（同じ人で多くの場面を試す時に、回数の上限に当たらないように） */

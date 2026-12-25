@@ -33,7 +33,9 @@ async function call(path: string, init: RequestInit & { token?: string; key?: st
   } catch {
     json = text;
   }
-  return { status: res.status, json: json as Record<string, unknown> & unknown[] };
+  // 確かめ・サイコロ・保存の答えは、返事の頭に載る
+  const header = res.headers.get("x-answer");
+  return { status: res.status, answer: header === null ? undefined : (JSON.parse(header) as unknown), json: json as Record<string, unknown> & unknown[] };
 }
 
 const admin = (path: string, init: RequestInit = {}) => {
@@ -75,8 +77,8 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       token: a.token,
       body: JSON.stringify({ nickname: "しおり", handle: `a_${a.id.slice(0, 8)}` }),
     });
-    expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json).toEqual({ problem: null });
+    expect(res.status, JSON.stringify(res.json)).toBe(204);
+    expect(res.answer).toEqual({ problem: null });
   });
 
   afterAll(async () => {
@@ -89,8 +91,8 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       const body = JSON.stringify({ nickname: "しおり", handle: `a_${a.id.slice(0, 8)}` });
       for (let i = 0; i < 10; i++) {
         const taken = await call("/rest/v1/rpc/save_name", { method: "POST", token: c.token, body });
-        expect(taken.status, `${i}: ${JSON.stringify(taken.json)}`).toBe(200);
-        expect(taken.json).toEqual({ problem: "handle_taken" });
+        expect(taken.status, `${i}: ${JSON.stringify(taken.json)}`).toBe(204);
+        expect(taken.answer).toEqual({ problem: "handle_taken" });
       }
       const over = await call("/rest/v1/rpc/save_name", {
         method: "POST",
@@ -99,6 +101,42 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       });
       expect(over.status).toBe(429);
       expect(over.json.code).toBe("PT429");
+    } finally {
+      await admin(`/auth/v1/admin/users/${c.id}`, { method: "DELETE" });
+    }
+  });
+
+  it("回数の上限：頼み方を変えても、答えを得たのに数えない、という事が起きない", async () => {
+    const c = await person();
+    try {
+      const taken = `a_${a.id.slice(0, 8)}`;
+      const ask = (fn: string, query: string, headers: Record<string, string>, body: object) =>
+        call(`/rest/v1/rpc/${fn}?${query}`, { method: "POST", token: c.token, headers, body: JSON.stringify(body) });
+      const queries = ["", "pgrst_scalar=eq.x", "pgrst_scalar=like.h*", "pgrst_scalar=is.null", "pgrst_scalar=not.is.null"].concat(
+        ["limit=0", "offset=1", "select=pgrst_scalar", "select=x", "order=pgrst_scalar"],
+      );
+      const single = { accept: "application/vnd.pgrst.object+json" };
+      const heads: Record<string, string>[] = [{}, single, { accept: "text/csv" }, { prefer: "tx=rollback" }];
+      heads.push({ prefer: "handling=strict,max-affected=0" });
+      for (const query of queries) {
+        for (const headers of heads) {
+          // 空いている ID と使われている ID で、返事の形（番号と失敗の種類）が同じ。答えは、失敗した返事には載らない
+          const shapes: string[] = [];
+          for (const handle of ["free_api_three", taken]) {
+            const res = await ask("check_name", query, headers, { nickname: "しおり", handle });
+            shapes.push(`${res.status} ${res.json?.code ?? ""}`);
+            if (res.status >= 400) expect(res.answer, query).toBeUndefined();
+            else expect(res.json, query).toBeNull();
+          }
+          expect(shapes[0], `${query} ${JSON.stringify(headers)}`).toBe(shapes[1]);
+        }
+      }
+      // 絞り込みを付けても、断られた保存は数えられる
+      const body = { nickname: "しおり", handle: taken };
+      for (let i = 0; i < 10; i++) {
+        expect((await ask("save_name", "pgrst_scalar=is.null", single, body)).answer, `${i}`).toEqual({ problem: "handle_taken" });
+      }
+      expect((await ask("save_name", "pgrst_scalar=is.null", single, body)).status).toBe(429);
     } finally {
       await admin(`/auth/v1/admin/users/${c.id}`, { method: "DELETE" });
     }
@@ -135,8 +173,8 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       token: b.token,
       body: JSON.stringify({ candidates: [taken, "settings", "free_api_one"] }),
     });
-    expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json).toBe("free_api_one");
+    expect(res.status, JSON.stringify(res.json)).toBe(204);
+    expect(res.answer).toBe("free_api_one");
     const anon = await call("/rest/v1/rpc/first_free_handle", {
       method: "POST",
       body: JSON.stringify({ candidates: ["free_api_one"] }),
@@ -269,7 +307,7 @@ describe.skipIf(!ready)("API に直に来た時", () => {
       token: b.token,
       body: JSON.stringify({ nickname: "文庫", handle: `a_${a.id.slice(0, 8)}` }),
     });
-    expect(res.json).toEqual({ nickname: null, handle: "handle_taken" });
+    expect(res.answer).toEqual({ nickname: null, handle: "handle_taken" });
     const anon = await call("/rest/v1/rpc/check_name", { method: "POST", body: JSON.stringify({ nickname: "x", handle: "abc" }) });
     expect(anon.status).toBe(401);
   });
