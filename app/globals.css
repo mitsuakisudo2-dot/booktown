@@ -319,6 +319,16 @@ a {
   height: 36px;
 }
 
+/* 画面には出さず、読み上げにだけ知らせる */
+.read-aloud {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .hint {
   min-height: 1.5em;
   margin-top: 6px;

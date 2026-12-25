@@ -18,7 +18,7 @@ export default async function EditNamePage() {
         ‹
       </Link>
       <h1 className="title">呼び名と ID を変える</h1>
-      <NameForm submitLabel="変える" initial={profile} />
+      <NameForm submitLabel="変える" owner={user.id} initial={profile} />
     </main>
   );
 }

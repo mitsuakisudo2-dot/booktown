@@ -16,12 +16,13 @@ const profiles = new Map<string, Profile>();
 const codes = new Map<string, { userId: string; challenge: string }>();
 const sessions = new Map<string, { userId: string; refresh: string }>();
 
-let nextLogin: "invited" | "stranger" = "invited";
+let nextLogin: "invited" | "stranger" | "other" = "invited";
 // true の間は、Supabase が落ちているふりをする（ログインと表の返事を 500 にする）
 let down = false;
 // 回数の上限に当たったふりをする。"all" は確かめと書き込みを全部、"check" は打っている途中の確かめだけを 429 にする
 let limited: false | "all" | "check" = false;
 let invitedUser: User;
+let otherUser: User;
 
 function reset() {
   users.clear();
@@ -34,9 +35,9 @@ function reset() {
   invitedUser = { id: randomUUID(), email: "reader@example.com", invited: true };
   users.set(invitedUser.id, invitedUser);
   // ほかの人がすでに使っている ID
-  const other: User = { id: randomUUID(), email: "other@example.com", invited: true };
-  users.set(other.id, other);
-  profiles.set(other.id, { user_id: other.id, nickname: "先にいる人", handle: "taken_id" });
+  otherUser = { id: randomUUID(), email: "other@example.com", invited: true };
+  users.set(otherUser.id, otherUser);
+  profiles.set(otherUser.id, { user_id: otherUser.id, nickname: "先にいる人", handle: "taken_id" });
 }
 reset();
 
@@ -119,7 +120,8 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (path === "/__mock/next-login") {
-      nextLogin = url.searchParams.get("as") === "stranger" ? "stranger" : "invited";
+      const as = url.searchParams.get("as");
+      nextLogin = as === "stranger" || as === "other" ? as : "invited";
       return send(res, 200, { ok: true });
     }
     if (path === "/__mock/limit") {
@@ -154,7 +156,7 @@ const server = createServer(async (req, res) => {
         redirectTo.searchParams.set("error_description", "Signups not allowed for this instance");
       } else {
         const code = randomUUID();
-        codes.set(code, { userId: invitedUser.id, challenge: url.searchParams.get("code_challenge") ?? "" });
+        codes.set(code, { userId: (nextLogin === "other" ? otherUser : invitedUser).id, challenge: url.searchParams.get("code_challenge") ?? "" });
         redirectTo.searchParams.set("code", code);
       }
       res.writeHead(302, { location: redirectTo.toString() });
@@ -215,6 +217,8 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/rest/v1/rpc/save_name" && req.method === "POST") {
         const input = await body(req);
+        // 本物と同じく、初めて作る画面からの保存は、もうある名前を書き換えない
+        if (input.first === true && profiles.has(who.userId)) return send(res, 200, { problem: null });
         const { n, h, nicknameP, handleP } = problems(String(input.nickname ?? ""), String(input.handle ?? ""), who.userId);
         const problem = nicknameP ?? handleP;
         if (!problem) profiles.set(who.userId, { user_id: who.userId, nickname: n, handle: h });

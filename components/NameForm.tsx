@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { checkName, rollHandle, saveName } from "@/app/actions";
@@ -45,17 +46,23 @@ function Dice() {
 
 export default function NameForm({
   submitLabel,
+  owner,
   initial,
 }: {
   submitLabel: string;
+  /** この画面を開いた時に入っていた人。保存の時に、今の人と同じかをサーバーで見る */
+  owner: string;
+  /** 今の名前。無ければ、初めて作る画面 */
   initial?: { nickname: string; handle: string };
 }) {
   const [nickname, setNickname] = useState(initial?.nickname ?? "");
   const [handle, setHandle] = useState(initial?.handle ?? "");
   const [checked, setChecked] = useState<Checked | null>(null);
   const [rolled, setRolled] = useState<Rolled | null>(null);
-  // 失敗の知らせ：うまくいかなかった時と、回数が多すぎる時で言葉を変える
-  const [failure, setFailure] = useState<null | "failed" | "too_many">(null);
+  // 失敗の知らせ：うまくいかなかった時、回数が多すぎる時、別の人に入り直していた時で言葉を変える
+  const [failure, setFailure] = useState<null | "failed" | "too_many" | "switched">(null);
+  // サイコロで決まった物。目で見えない人にも分かるよう、読み上げに知らせる
+  const [announced, setAnnounced] = useState("");
   const [rollingHandle, setRollingHandle] = useState(false);
   const [settledHandle, setSettledHandle] = useState(initial?.handle ?? "");
   const [saving, startSaving] = useTransition();
@@ -101,10 +108,11 @@ export default function NameForm({
     let stale = false;
     const timer = setTimeout(async () => {
       // 確かめに失敗しても、打った字はそのまま。保存の時にもう一度確かめる
-      const result = await checkName(cleaned, handle).catch(() => null);
+      const result = await checkName(cleaned, handle, owner).catch(() => null);
       if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
+        else if (result.error === "switched") setFailure("switched");
         else if (result.error === "too_many") {
           checksPausedUntil.current = Date.now() + CHECK_PAUSE_MS;
           setTimeout(() => setResumed((n) => n + 1), CHECK_PAUSE_MS + 50);
@@ -117,12 +125,13 @@ export default function NameForm({
       stale = true;
       clearTimeout(timer);
     };
-  }, [cleaned, handle, router, resumed]);
+  }, [cleaned, handle, owner, router, resumed]);
 
   function onRollNickname() {
     const next = rollNickname(cryptoRandom);
     setNickname(next.nickname);
     setRolled(next);
+    setAnnounced(`呼び名：${next.nickname}`);
     setFailure(null);
   }
 
@@ -139,7 +148,10 @@ export default function NameForm({
         return;
       }
       // 待つ間に自分で打っていたら、打った字を残す
-      if (handleEdits.current === editsBefore) setHandle(result.handle);
+      if (handleEdits.current === editsBefore) {
+        setHandle(result.handle);
+        setAnnounced(`ID：${result.handle}`);
+      }
     } finally {
       setRollingHandle(false);
     }
@@ -152,7 +164,7 @@ export default function NameForm({
     startSaving(async () => {
       let result: Awaited<ReturnType<typeof saveName>> | undefined;
       try {
-        result = await saveName(cleaned, handle);
+        result = await saveName(cleaned, handle, owner, !initial);
       } catch (e) {
         // 「わたし」へ移る合図は、そのまま Next に渡す
         if (e && typeof e === "object" && "digest" in e && String(e.digest).startsWith("NEXT_REDIRECT")) throw e;
@@ -187,6 +199,7 @@ export default function NameForm({
             name="nickname"
             type="text"
             value={nickname}
+            readOnly={saving}
             onChange={(e) => {
               setNickname(e.target.value);
               setFailure(null);
@@ -197,7 +210,13 @@ export default function NameForm({
             aria-describedby="nickname-message"
           />
         </div>
-        <button className="dice" type="button" onClick={onRollNickname} aria-label="呼び名をサイコロで決める">
+        <button
+          className="dice"
+          type="button"
+          onClick={onRollNickname}
+          disabled={saving}
+          aria-label="呼び名をサイコロで決める"
+        >
           <Dice />
         </button>
       </div>
@@ -218,6 +237,7 @@ export default function NameForm({
             name="handle"
             type="text"
             value={handle}
+            readOnly={saving}
             onChange={(e) => {
               const value = e.target.value;
               handleEdits.current += 1;
@@ -245,7 +265,7 @@ export default function NameForm({
           className="dice"
           type="button"
           onClick={onRollHandle}
-          disabled={rollingHandle}
+          disabled={rollingHandle || saving}
           aria-label="ID をサイコロで決める"
         >
           <Dice />
@@ -253,6 +273,10 @@ export default function NameForm({
       </div>
       <p id="handle-message" className={shownHandle ? "hint error" : "hint"} aria-live="polite">
         {shownHandle ? MESSAGES[shownHandle] : `英字・数字・_ で${HANDLE_MIN}〜${HANDLE_MAX}字`}
+      </p>
+
+      <p className="read-aloud" role="status">
+        {announced}
       </p>
 
       <div className="submit">
@@ -266,6 +290,12 @@ export default function NameForm({
                 続けて何度も試したので、少し止めています。
                 <wbr />
                 しばらくしてからお試しください
+              </>
+            ) : failure === "switched" ? (
+              <>
+                ほかのアカウントに入り直したので、保存していません。
+                <wbr />
+                <Link href="/">開き直す</Link>
               </>
             ) : (
               <>

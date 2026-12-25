@@ -14,7 +14,7 @@ export default async function NamePage() {
     <main className="page">
       <h1 className="title">名前を作る</h1>
       <p className="lead">どちらも、あとで変えられます</p>
-      <NameForm submitLabel="はじめる" />
+      <NameForm submitLabel="はじめる" owner={user.id} />
     </main>
   );
 }
