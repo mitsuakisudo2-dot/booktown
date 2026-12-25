@@ -61,6 +61,18 @@ describe("通信の守り", () => {
     expect(user.reach).toMatchObject({ keepSession: false, unreachable: true });
   });
 
+  it("印の更新の返事が、頭だけ届いて本体が止まった時も、印を残す", async () => {
+    reply((init) => {
+      const body = new ReadableStream({
+        start: (c) => init?.signal?.addEventListener("abort", () => c.error(init.signal!.reason)),
+      });
+      return new Response(body, { status: 200 });
+    });
+    const { fetch, reach } = guardedFetch(30);
+    expect((await fetch(REFRESH)).status).toBe(429);
+    expect(reach).toMatchObject({ keepSession: true, unreachable: true });
+  });
+
   it("呼ぶ側が先にやめた時は、届かない事にはしない", async () => {
     reply(never);
     const { fetch, reach } = guardedFetch();

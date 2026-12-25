@@ -73,6 +73,8 @@ export default function NameForm({
   const handleEdits = useRef(0);
   // 止めていた間が明けたら、今の欄の中身でもう一度聞く
   const [resumed, setResumed] = useState(0);
+  // 送ったのに、保存できたか分からないままの欄。置き場の側ではもう変わっているかもしれない
+  const [unsure, setUnsure] = useState({ nickname: false, handle: false });
   const nicknameInput = useRef<HTMLInputElement>(null);
   const handleInput = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -80,9 +82,10 @@ export default function NameForm({
   const cleaned = cleanNickname(nickname);
   const nicknameEmpty = nicknameProblem(cleaned) === "nickname_empty";
   const handleEmpty = handle === "";
-  // 変えていない欄は送らない（この画面を開いた後に、ほかの画面で変えた値を、前の値に戻さないように）
-  const sentNickname = initial && cleaned === initial.nickname ? null : cleaned;
-  const sentHandle = initial && handle === initial.handle ? null : handle;
+  // 変えていない欄は送らない（この画面を開いた後に、ほかの画面で変えた値を、前の値に戻さないように）。
+  // ただし、保存できたか分からない欄は、開いた時の値に打ち直しても、その値を送る
+  const sentNickname = initial && !unsure.nickname && cleaned === initial.nickname ? null : cleaned;
+  const sentHandle = initial && !unsure.handle && handle === initial.handle ? null : handle;
 
   // サーバーの答えは、今の欄の中身に対する物だけを使う
   const fresh = checked && checked.nickname === cleaned && checked.handle === handle ? checked.problems : null;
@@ -172,6 +175,10 @@ export default function NameForm({
     if (!ready || waiting) return;
     setFailure(null);
     setAnnounced("");
+    const failed = () => {
+      setFailure("failed");
+      setUnsure({ nickname: sentNickname !== null, handle: sentHandle !== null });
+    };
     startSaving(async () => {
       let result: Awaited<ReturnType<typeof saveName>> | undefined;
       try {
@@ -179,12 +186,13 @@ export default function NameForm({
       } catch (e) {
         // 「わたし」へ移る合図は、そのまま Next に渡す
         if (e && typeof e === "object" && "digest" in e && String(e.digest).startsWith("NEXT_REDIRECT")) throw e;
-        setFailure("failed");
+        failed();
         return;
       }
       if (!result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
+        else if (result.error === "failed") failed();
         else setFailure(result.error);
         return;
       }

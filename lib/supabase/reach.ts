@@ -56,6 +56,8 @@ export function guardedFetch(waitMs = WAIT_MS): { fetch: typeof fetch; reach: Re
     let response: Response;
     try {
       response = await fetch(input, { ...init, signal });
+      // 印の更新は、本体まで読み切ってから返す（頭だけ届いて本体が止まった時も、下と同じ扱いにするため）
+      if (refresh) response = new Response(await response.arrayBuffer(), response);
     } catch (error) {
       if (refresh) return giveUp({ ...describeFailure(error), status: 0 });
       if (!timeout.aborted) throw error;

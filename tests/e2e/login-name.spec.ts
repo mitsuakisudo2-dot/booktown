@@ -764,6 +764,21 @@ test("保存の返事だけが届かなかった時、同じ名前でやり直�
   await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
 });
 
+test("変えた返事だけが届かなかった後、元の名前に打ち直して保存すれば、元の名前になる", async ({ page, request }) => {
+  await signIn(page);
+  await createName(page, "月夜のしおり", "tsukiyo_shiori");
+  await page.goto("/me/edit");
+  await request.get(`${MOCK}/__mock/lose-save-answer`);
+  await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page.getByText("うまくいきませんでした")).toBeVisible();
+
+  await page.getByLabel("呼び名", { exact: true }).fill("月夜のしおり");
+  await page.getByRole("button", { name: "変える" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText("月夜のしおり", { exact: true })).toBeVisible();
+});
+
 // ── 入口へ直に戻された時・キー・読み上げ ──────────────────
 
 test("戻り先が合わずに入口へ戻された時も、黙ったままにしない", async ({ page }) => {
