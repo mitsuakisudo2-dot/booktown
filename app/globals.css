@@ -10,19 +10,14 @@
 :root {
   --paper: #f8f3eb;
   --sheet: #fffcf7;
-  --band: #f1e8da;
-  --line: #ebe2d6;
-  --line-2: #d4c7b6;
   --field: #857767;
   --ink: #2e2823;
   --ink-2: #64594f;
   --green: #294b3e;
-  --on-green: #f7f4ee;
   --green-fill: #294b3e;
   --on-green-fill: #f7f4ee;
   --alert: #a83c2a;
 
-  --t-cap: 12px;
   --t-meta: 14px;
   --t-ui: 14px;
   --t-ui-l: 16px;
@@ -45,14 +40,10 @@
   :root {
     --paper: #1a1613;
     --sheet: #241f1b;
-    --band: #2c2622;
-    --line: #3a332d;
-    --line-2: #4a423b;
     --field: #8a7e72;
     --ink: #efe7dc;
     --ink-2: #c7bbad;
     --green: #9cc7b0;
-    --on-green: #12201a;
     --green-fill: #3d7560;
     --on-green-fill: #f7f4ee;
     --alert: #ee8f7b;
