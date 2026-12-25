@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { differences, parseAccessList, readAccessList, type Table } from "./access-list";
 import { Db } from "./db";
 
-// 「だれが読めて、だれが書けるか」の一覧（docs/機能/*.md の「データの中身」）と、本物の置き場が同じかを見る。
+// 「だれが読めて、だれが書けるか」の一覧（docs/機能/*.md の「データの中身」）と、このリポジトリから組み立てた置き場が同じかを見る。
 
 const list = readAccessList();
 
@@ -69,6 +69,11 @@ describe("一覧との見比べは、ゆるくした所を見つける", () => {
       "create function public.peek() returns bigint language sql security definer set search_path = '' as 'select count(*) from public.profiles'",
       "peek：呼べるのに、入口の一覧に無い",
     ],
+    [
+      "同じ名前で、受け取る物の違う入口を足した",
+      "create function public.save_name(uid uuid, nickname text, handle text) returns void language sql as ''",
+      "save_name：同じ名前で、受け取る物の違う入口が2つ以上ある",
+    ],
     ["入口を、入っていない人にも開けた", "grant execute on function public.check_name(text, text) to anon", "check_name：呼べる人が「入っている人」と違う"],
     ["書き換えを届ける仕組みに入れた", "alter publication supabase_realtime add table public.profiles", "public.profiles：書き換えを届ける仕組みに入っている"],
   ];
@@ -90,6 +95,15 @@ describe("一覧との見比べは、ゆるくした所を見つける", () => {
       expect(await differences(db, withView)).toEqual(["public.names：元の表の決まりを飛び越えるビューになっている"]);
       await db.query("alter view public.names set (security_invoker = true)");
       expect(await differences(db, withView)).toEqual([]);
+    }));
+
+  it("一覧に同じ物を2回書いたら、中身が違っても同じでも止める", () =>
+    db.tx(async () => {
+      const again: Table = { name: "private.rate_counts", read: "本人", write: "なし", through: [] };
+      expect(await differences(db, { ...list, tables: [again, ...list.tables] })).toContain("private.rate_counts：一覧に2回書いてある");
+      expect(await differences(db, { ...list, entrances: [...list.entrances, list.entrances[0]] })).toEqual([
+        `${list.entrances[0].name}：一覧に2回書いてある`,
+      ]);
     }));
 
   it("一覧にあるのに本物に無い物と、分からない言葉も見つける", () =>

@@ -79,6 +79,8 @@ const OWN_ROW = "(( SELECT auth.uid() AS uid) = user_id)";
 /** 一覧と本物の違い。1つも無ければ空 */
 export async function differences(db: Db, list: AccessList): Promise<string[]> {
   const found: string[] = [];
+  const twice = (names: string[]) => [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
+  for (const name of twice([...list.tables, ...list.entrances].map((x) => x.name))) found.push(`${name}：一覧に2回書いてある`);
   const listed = new Map(list.tables.map((t) => [t.name, t]));
 
   // ── 表とビュー ──
@@ -161,6 +163,7 @@ export async function differences(db: Db, list: AccessList): Promise<string[]> {
      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`,
   );
   const callable = functions.filter((f) => f.anon || f.authenticated);
+  for (const name of twice(callable.map((f) => f.name))) found.push(`${name}：同じ名前で、受け取る物の違う入口が2つ以上ある`);
   for (const f of callable) {
     const entrance = list.entrances.find((e) => e.name === f.name);
     if (!entrance) found.push(`${f.name}：呼べるのに、入口の一覧に無い`);
