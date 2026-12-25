@@ -65,14 +65,17 @@ export async function signOut(): Promise<void> {
 }
 
 type Failure = { error: "signed_out" | "failed" | "too_many" };
-type CheckResult = Problems | Failure;
+/** 画面を開いた時と、入っている人が替わっている */
+type Switched = { error: "switched" };
+type CheckResult = Problems | Failure | Switched;
 
-/** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む） */
-export async function checkName(nickname: unknown, handle: unknown): Promise<CheckResult> {
+/** 打っている途中の呼び名と ID に問題が無いか（ID が使われているかを含む）。owner は saveName と同じ */
+export async function checkName(nickname: unknown, handle: unknown, owner: unknown): Promise<CheckResult> {
   const supabase = await createClient();
   const user = await whoIsIn(supabase, "checkName");
   if (user === undefined) return { error: "failed" };
   if (!user) return { error: "signed_out" };
+  if (owner !== user.id) return { error: "switched" };
   const { data, error } = await supabase.rpc("check_name", {
     nickname: text(nickname),
     handle: text(handle),
@@ -121,7 +124,7 @@ export async function rollHandle(reading: unknown): Promise<{ handle: string } |
   return { error: "failed" };
 }
 
-type SaveResult = { problems: Problems } | Failure | { error: "switched" };
+type SaveResult = { problems: Problems } | Failure | Switched;
 
 /**
  * 名前を保存する。うまくいけば「わたし」へ。

@@ -4,6 +4,7 @@
 -- ── 運営に見える ID か ──────────────────────────────────
 -- 前と同じ決まりに、言葉の途中に下線を挟んだ unei（x_un_ei など）を足した。
 -- ほかの言葉の一部（neko_une_ito など）を断らないよう、足した分は、後ろが下線か数字か終わりの時だけ断る。
+-- 数字の 1 は、下線の後（neko_une_1 など）なら番号と見て通す。
 create or replace function private.handle_looks_official(h text)
 returns boolean
 language sql
@@ -12,7 +13,7 @@ set search_path = ''
 as $$
   select private.canon(h) ~ '(booktown|admin|officiai|staff|support|moderator|koushiki|kousiki|kosiki|unnei|^unei)'
       or translate(coalesce(h, ''), '0134578l', 'oieastbi') ~ '(^|_)unei'
-      or translate(regexp_replace(coalesce(h, ''), '_*[0-9]+$', ''), '0134578l', 'oieastbi') ~ '(^|_)u_*n_*e_*i(_|$)'
+      or coalesce(h, '') ~ '(^|_)u_*n_*[e3](_*[il]|1)([0-9_]|$)'
 $$;
 
 -- ── 名前を保存する ───────────────────────────────────

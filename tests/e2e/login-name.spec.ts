@@ -533,7 +533,11 @@ test("ほかのタブで別のアカウントに入り直した後、前の人�
   await signIn(tab);
   await expect(tab.getByText("先にいる人", { exact: true })).toBeVisible();
 
+  // 呼び名だけを変えても、前の人の ID を「使われています」と言わず、入り直した事を知らせる
   await page.getByLabel("呼び名", { exact: true }).fill("雨の日の文庫");
+  await expect(page.getByText("ほかのアカウントに入り直したので、保存していません")).toBeVisible();
+  await expect(page.getByText("この ID は使われています")).toHaveCount(0);
+
   await page.getByLabel("ID", { exact: true }).fill("amenohi_bunko");
   await page.getByRole("button", { name: "変える" }).click();
   await expect(page.getByText("ほかのアカウントに入り直したので、保存していません")).toBeVisible();

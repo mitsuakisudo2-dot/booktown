@@ -505,13 +505,16 @@ describe("場面8 運営になりすませない", () => {
     "my_u_nei",
     "x_un_ei_2",
     "x_un_ei01",
+    "x_un_e1",
+    "x_un_ei2_jp",
+    "x_u_n3i",
     "koushiki",
     "kosiki",
     "unnei",
     "un_ei",
     "u_nei",
   ];
-  const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei", "neko_une_ito", "ame_u_neiro"];
+  const fineHandles = ["badminton", "june_iris", "tsukiyo_shiori", "honnomushi", "tsunei", "neko_une_ito", "neko_une_1", "ame_u_neiro"];
 
   it("運営に見える ID は断る", () =>
     db.tx(async () => {

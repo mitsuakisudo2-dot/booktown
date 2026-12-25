@@ -108,10 +108,11 @@ export default function NameForm({
     let stale = false;
     const timer = setTimeout(async () => {
       // 確かめに失敗しても、打った字はそのまま。保存の時にもう一度確かめる
-      const result = await checkName(cleaned, handle).catch(() => null);
+      const result = await checkName(cleaned, handle, owner).catch(() => null);
       if (stale || !result) return;
       if ("error" in result) {
         if (result.error === "signed_out") router.replace("/?e=expired");
+        else if (result.error === "switched") setFailure("switched");
         else if (result.error === "too_many") {
           checksPausedUntil.current = Date.now() + CHECK_PAUSE_MS;
           setTimeout(() => setResumed((n) => n + 1), CHECK_PAUSE_MS + 50);
@@ -124,7 +125,7 @@ export default function NameForm({
       stale = true;
       clearTimeout(timer);
     };
-  }, [cleaned, handle, router, resumed]);
+  }, [cleaned, handle, owner, router, resumed]);
 
   function onRollNickname() {
     const next = rollNickname(cryptoRandom);
